@@ -1404,18 +1404,18 @@
             "subHeadline": "See how founders, churches, agencies, and retail teams across Nigeria grow engagement and automate WhatsApp daily",
             "testimonials": [
                 {
-                    "name": "Pastor Tunde Adeyemi",
-                    "role": "Lead Pastor",
-                    "company": "Grace Fountain Ministry, Lagos",
+                    "name": "Tunde Adeyemi",
+                    "role": "Community Director",
+                    "company": "Grace Fountain, Lagos",
                     "image": "/images/testimonials/pastor-tunde.jpg",
                     "rating": 5,
-                    "text": "Our WhatsApp Status now posts inspiring daily updates and event reminders automatically every morning. Our audience replies and engages every single day without us lifting a finger.",
-                    "results": "Daily bilingual devotionals all year"
+                    "text": "Our WhatsApp Status now posts inspiring daily updates and event reminders automatically every morning. Our community replies and engages every single day without us lifting a finger.",
+                    "results": "Consistent daily engagement"
                 },
                 {
                     "name": "Adaeze Okoro",
                     "role": "Founder",
-                    "company": "Zuri Styles Abuja",
+                    "company": "Zuri Styles, Abuja",
                     "image": "/images/testimonials/adaeze-okoro.jpg",
                     "rating": 5,
                     "text": "Paying in Naira through Paystack made onboarding effortless. With automated Status updates and instant order replies, our Lekki and Abuja customers engage with every new drop within minutes.",
@@ -1427,7 +1427,7 @@
                     "company": "Oyo Digital Hub, Ibadan",
                     "image": "/images/testimonials/segun-balogun.jpg",
                     "rating": 5,
-                    "text": "The Gemini AI assistant and smart warm-up pacing keep our client accounts active and safe all week. Our status rings stay engaged without risky bulk blasts or manual posting.",
+                    "text": "Connecting our WhatsApp numbers by QR code took less than a minute. Our scheduled Status updates and AI auto-replies keep every business channel active and responsive all week.",
                     "results": "85% higher client engagement"
                 },
                 {
@@ -1436,7 +1436,7 @@
                     "company": "SwiftDrop Logistics, Port Harcourt",
                     "image": "/images/testimonials/chioma-nwosu.jpg",
                     "rating": 5,
-                    "text": "Our dispatch updates and delivery confirmations on WhatsApp cut missed deliveries dramatically. The whole team adopted the shared inbox in a single afternoon.",
+                    "text": "Our dispatch updates and delivery confirmations on WhatsApp cut missed deliveries dramatically. The whole team adopted the shared inbox and template quick-replies in a single afternoon.",
                     "results": "60% fewer missed deliveries"
                 }
             ],
