@@ -124,10 +124,17 @@ async function seed() {
       'automations:view', 'automations:create', 'automations:edit', 'automations:delete',
     ];
 
+    const superadminUsername =
+      process.env.SUPERADMIN_USERNAME?.trim() || "superadmin";
+    const superadminEmail =
+      process.env.SUPERADMIN_EMAIL?.trim() || "superadmin@conecta.app";
+    const superadminPassword =
+      process.env.SUPERADMIN_PASSWORD?.trim() || "Superadmin@123";
+
     const superadminUser = await createUserIfNotExists({
-      username: "superadmin",
-      password: "Superadmin@123",
-      email: "superadmin@whatsway.com",
+      username: superadminUsername,
+      password: superadminPassword,
+      email: superadminEmail,
       firstName: "Super",
       lastName: "Admin",
       role: "superadmin",
@@ -668,7 +675,7 @@ async function seed() {
     console.log("║  ─────────────────────────                 ║");
     console.log("║  Super Admin:                              ║");
     console.log("║    Username: superadmin                    ║");
-    console.log("║    Password: Superadmin@123                ║");
+    console.log("║    Password: (SUPERADMIN_PASSWORD env)     ║");
     console.log("║                                            ║");
     console.log("║  Demo Admin (restricted):                  ║");
     console.log("║    Username: demoadmin                     ║");

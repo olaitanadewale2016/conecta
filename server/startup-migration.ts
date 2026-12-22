@@ -793,6 +793,60 @@ export async function runStartupMigration(pool: Pool): Promise<void> {
         );
       }
     }
+
+    // Sync superadmin login credentials from environment variables on boot when provided
+    const envSuperUsername = process.env.SUPERADMIN_USERNAME?.trim();
+    const envSuperEmail = process.env.SUPERADMIN_EMAIL?.trim();
+    const envSuperPassword = process.env.SUPERADMIN_PASSWORD?.trim();
+    if (envSuperUsername || envSuperEmail || envSuperPassword) {
+      try {
+        const bcrypt = (await import("bcryptjs")).default;
+        const existingSuper = await client.query(
+          `SELECT id, username, email FROM users WHERE role = 'superadmin' AND username != 'demoadmin' ORDER BY created_at ASC LIMIT 1`
+        );
+        if (existingSuper.rows.length > 0) {
+          const targetId = existingSuper.rows[0].id;
+          const sets: string[] = [];
+          const vals: any[] = [];
+          let idx = 1;
+          if (envSuperUsername) {
+            sets.push(`username = $${idx++}`);
+            vals.push(envSuperUsername);
+          }
+          if (envSuperEmail) {
+            sets.push(`email = $${idx++}`);
+            vals.push(envSuperEmail);
+          }
+          if (envSuperPassword) {
+            const hashed = await bcrypt.hash(envSuperPassword, 10);
+            sets.push(`password = $${idx++}`);
+            vals.push(hashed);
+          }
+          sets.push(`is_email_verified = true`);
+          sets.push(`status = 'active'`);
+          vals.push(targetId);
+          await client.query(
+            `UPDATE users SET ${sets.join(", ")} WHERE id = $${idx}`,
+            vals
+          );
+          console.log("[startup-migration] Superadmin credentials synced from environment variables.");
+        } else if (envSuperPassword) {
+          const hashed = await bcrypt.hash(envSuperPassword, 10);
+          await client.query(
+            `INSERT INTO users (username, email, password, first_name, last_name, role, status, is_email_verified)
+             VALUES ($1, $2, $3, 'Super', 'Admin', 'superadmin', 'active', true)`,
+            [
+              envSuperUsername || "superadmin",
+              envSuperEmail || "superadmin@conecta.app",
+              hashed,
+            ]
+          );
+          console.log("[startup-migration] Superadmin user created from environment variables.");
+        }
+      } catch (saErr: any) {
+        console.warn("[startup-migration] Superadmin env sync skipped:", saErr?.message);
+      }
+    }
   } finally {
     client.release();
   }
