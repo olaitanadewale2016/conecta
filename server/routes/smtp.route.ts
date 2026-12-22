@@ -43,5 +43,6 @@ export function registerSMTPRoutes(app: Express) {
     }
   });
 
-  app.post("/api/contact/sendmail", requireAuth, sendMailRoute);
+  // Public Contact Us form endpoint (visitors do not need to be logged in)
+  app.post("/api/contact/sendmail", sendMailRoute);
 }

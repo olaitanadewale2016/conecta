@@ -349,7 +349,8 @@ export async function sendContactEmail(data: {
 
   const mailOptions = {
     from: `"${fromName}" <${fromEmail}>`,
-    to: fromEmail,
+    to: process.env.SUPERADMIN_EMAIL?.trim() || "admin@conecta.com" || fromEmail,
+    replyTo: email,
     subject: `Contact Form: ${subject}`,
     html,
     text: `${name} (${email}) says: ${message}`,

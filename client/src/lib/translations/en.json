@@ -1543,20 +1543,20 @@
                 "title": "Frequently Asked Questions",
                 "questions": [
                     {
-                        "q": "Do I need my own WhatsApp API key?",
-                        "a": "No! Conecta comes ready out of the box—just scan a QR code to link your WhatsApp number in seconds. Power users can also optionally connect their own Cloud API key anytime."
+                        "q": "Do I need my own WhatsApp Business API?",
+                        "a": "No! Conecta works out of the box—just sign up and link your WhatsApp number by scanning a QR code in seconds. Connecting your own Meta Cloud API key is completely optional."
                     },
                     {
                         "q": "Is there a setup fee?",
-                        "a": "No setup fees! You can start using our platform immediately after connecting your API."
+                        "a": "No setup fees! You can start using Conecta immediately after linking your WhatsApp number."
                     },
                     {
                         "q": "Can I change plans anytime?",
-                        "a": "Absolutely! You can upgrade or downgrade your plan at any time. Changes take effect immediately."
+                        "a": "Absolutely! You can upgrade or downgrade your plan at any time with simple Naira billing via Paystack."
                     },
                     {
                         "q": "What happens if I exceed my contact limit?",
-                        "a": "We'll notify you before you reach your limit. You can upgrade your plan or purchase additional contacts."
+                        "a": "We'll notify you before you reach your limit. You can upgrade your plan anytime to unlock more contacts and channels."
                     }
                 ]
             },
@@ -2502,7 +2502,7 @@
             "list": [
                 {
                     "title": "Email Us",
-                    "details": "",
+                    "details": "admin@conecta.com",
                     "description": "Send us an email anytime"
                 },
                 {
@@ -2518,23 +2518,23 @@
             "questions": [
                 {
                     "q": "How quickly can I get started with Conecta?",
-                    "a": "Simply sign up, scan a QR code to link your WhatsApp, and start running automated Status updates, replies, and campaigns right away."
+                    "a": "You can be up and running in under a minute. Simply sign up, scan a QR code to link your WhatsApp, and start running automated Status updates, replies, and campaigns."
                 },
                 {
-                    "q": "How do I connect my WhatsApp number?",
-                    "a": "Conecta comes ready out of the box—just scan a QR code inside your dashboard to link your WhatsApp number in under a minute. You can also connect your own Cloud API key optionally."
+                    "q": "Do I need my own WhatsApp Business API?",
+                    "a": "No—that is completely optional. Conecta works right out of the box with quick QR linking. If you already have Meta Cloud API credentials, you can optionally connect them in Channels."
                 },
                 {
                     "q": "What kind of support do you offer?",
-                    "a": "We offer 24/7 email support, live chat during business hours, comprehensive documentation, and video tutorials."
+                    "a": "We offer email support at admin@conecta.com, in-app support tickets, and guided setup documentation."
                 },
                 {
-                    "q": "Can I migrate from another WhatsApp marketing platform?",
-                    "a": "Yes! We provide free migration assistance to help you transfer your contacts, templates, and campaigns from other platforms."
+                    "q": "Can I connect more than one WhatsApp number?",
+                    "a": "Yes! Multi-channel plans let you link multiple WhatsApp numbers (3 channels on Professional, unlimited on Enterprise) and switch between them easily."
                 },
                 {
-                    "q": "Is there a free trial?",
-                    "a": "Yes, our Starter plan is completely free for up to 1,000 contacts. No credit card required to get started."
+                    "q": "Is there a free plan?",
+                    "a": "Yes, our Free plan includes 1 WhatsApp channel and up to 500 contacts. No credit card required to get started."
                 }
             ]
         }
