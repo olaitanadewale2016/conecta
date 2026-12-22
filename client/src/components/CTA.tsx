@@ -58,7 +58,7 @@ const CTA: React.FC = () => {
 
           <div className="flex flex-col sm:flex-row gap-5 justify-center items-center mb-16">
             <Link
-              href="/contact"
+              href="/signup"
               className="bg-white text-emerald-700 px-8 py-4 rounded-xl font-semibold hover:bg-white/95 transition-all duration-200 transform hover:scale-[1.02] shadow-lg shadow-black/10 flex items-center group text-lg"
             >
               {t("Landing.ctaSec.buttons.startTrial")}

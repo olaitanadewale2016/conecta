@@ -225,7 +225,7 @@ const HowItWorks: React.FC = () => {
             </h3>
             <p className="text-gray-500 mb-8 max-w-lg mx-auto">{cta.joinText}</p>
             <Link
-              href="/contact"
+              href="/signup"
               className="inline-flex items-center bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white px-8 py-3.5 rounded-xl font-semibold hover:from-violet-600 hover:to-fuchsia-600 transition-all shadow-md shadow-violet-200 hover:shadow-lg hover:shadow-violet-200"
             >
               {cta.startFreeTrial}
