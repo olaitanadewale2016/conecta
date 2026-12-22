@@ -1176,14 +1176,10 @@ async function checkAndSendAiReply(
     return false;
   }
 
-  const getAiSettings = await db
-    .select()
-    .from(aiSettings)
-    .where(eq(aiSettings.channelId, conversation.channelId))
-    .limit(1)
-    .then((res) => res[0]);
+  const { getActiveAISettingsForChannel } = await import("../services/ai.service");
+  const getAiSettings = await getActiveAISettingsForChannel(conversation.channelId);
 
-  if (!getAiSettings || !getAiSettings.isActive) {
+  if (!getAiSettings || getAiSettings.isActive === false) {
     return false;
   }
 

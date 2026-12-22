@@ -458,15 +458,10 @@ app.post(
         content: msg.content,
       }));
 
-      const aiSetting = await db
-        .select()
-        .from(aiSettings)
-        .where(eq(aiSettings.channelId, channelId || ""))
-        .limit(1);
+      const { getActiveAISettingsForChannel } = await import("../services/ai.service");
+      const activeAI = await getActiveAISettingsForChannel(channelId || null);
 
-      let activeAI = aiSetting?.[0];
-
-      if (!activeAI || !activeAI.isActive) {
+      if (!activeAI || activeAI.isActive === false) {
         await storage.updateConversation(conversation.id, {
           lastMessageAt: new Date(),
           lastMessageText: message,
