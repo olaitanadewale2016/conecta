@@ -19,7 +19,7 @@ import { Request, Response } from "express";
 import { DiployError, asyncHandler as _dHandler, diployLogger, HTTP_STATUS } from "@diploy/core";
 import { db } from "../db";
 import { eq, ne, and, inArray } from "drizzle-orm";
-import { aiSettings } from "@shared/schema";
+import { aiSettings, sites } from "@shared/schema";
 import { storage } from "../storage";
 
 // ---------------------------------------------------------------------------

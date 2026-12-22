@@ -323,9 +323,9 @@ function ProtectedRoutes() {
 
   // Priority 4: Authenticated - show dashboard and protected routes
   return (
-    <div className="flex min-h-screen bg-background text-foreground transition-colors duration-300">
+    <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-background text-foreground transition-colors duration-300">
       <Sidebar />
-      <div className="flex-1 lg:ml-64">
+      <div className="flex-1 min-w-0 max-w-full overflow-x-hidden lg:ml-64">
         <Switch>
           <Route path="/dashboard">
             <Dashboard />

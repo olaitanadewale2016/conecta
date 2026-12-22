@@ -131,14 +131,14 @@ export default function Settings() {
         </div>
       )}
 
-      <main className="p-6 my-4">
+      <main className="p-4 sm:p-6 my-4 min-w-0 max-w-full overflow-x-hidden">
         <Tabs
           value={activeTab}
           onValueChange={setActiveTab}
-          className="space-y-6"
+          className="space-y-6 min-w-0 max-w-full"
         >
-          <div className="overflow-x-auto -mx-1 px-1 pb-2">
-            <TabsList className="inline-flex w-auto min-w-full gap-1 p-1 h-auto flex-nowrap">
+          <div className="w-full max-w-full overflow-x-auto pb-2">
+            <TabsList className="inline-flex w-auto gap-1 p-1 h-auto flex-nowrap">
               {user?.role === "superadmin" && (
                 <>
                   <TabsTrigger value="general_setting" className={tabTriggerClass}>
