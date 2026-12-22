@@ -2516,7 +2516,7 @@
                 },
                 {
                     "title": "Visite-nos",
-                    "details": "Noida",
+                    "details": "Lagos",
                     "description": "Índia"
                 }
             ]
@@ -3470,7 +3470,7 @@
                 "emailLabel": "E-mail:",
                 "email": "{{suportEmail}}",
                 "addressLabel": "Endereço:",
-                "address": "123 Business Ave, Suite 100, San Francisco, CA 94105",
+                "address": "Lagos, Nigeria",
                 "phoneLabel": "Telefone:",
                 "phone": "+1 (555) 123-4567"
             }
