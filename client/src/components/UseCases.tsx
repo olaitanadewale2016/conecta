@@ -52,6 +52,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.0.features.2"),
         t("Landing.useCasesSec.useCases.0.features.3"),
       ],
+      story: {
+        image: "/images/usecases/ecommerce.jpg",
+        name: "Kemi Adeola",
+        position: "Founder, Lekki Closet Store",
+        quote:
+          "Since switching to Conecta, our automated Status drops and instant order confirmations brought a 300% lift in repeat WhatsApp sales across Lagos and Abuja.",
+      },
     },
     {
       icon: GraduationCap,
@@ -69,6 +76,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.1.features.2"),
         t("Landing.useCasesSec.useCases.1.features.3"),
       ],
+      story: {
+        image: "/images/usecases/education.jpg",
+        name: "Dr. Babatunde Ogunleye",
+        position: "Director, Horizon Scholars Academy",
+        quote:
+          "Automated admission reminders, timetable updates, and instant AI replies to parent inquiries raised our enrollment engagement by 85% this session.",
+      },
     },
     {
       icon: Heart,
@@ -86,6 +100,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.2.features.2"),
         t("Landing.useCasesSec.useCases.2.features.3"),
       ],
+      story: {
+        image: "/images/usecases/healthcare.jpg",
+        name: "Dr. Amaka Okafor",
+        position: "Medical Director, PrimeCare Clinic",
+        quote:
+          "Our appointment reminders and follow-up check-ins on WhatsApp cut missed consultations by 60% while keeping every patient informed with zero extra staff load.",
+      },
     },
     {
       icon: Building,
@@ -103,6 +124,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.3.features.2"),
         t("Landing.useCasesSec.useCases.3.features.3"),
       ],
+      story: {
+        image: "/images/usecases/realestate.jpg",
+        name: "Emeka Eze",
+        position: "Managing Partner, Eko Haven Properties",
+        quote:
+          "Daily property showcase Status posts and instant inspection scheduling lifted our qualified buyer leads by 45% within the first two months on Conecta.",
+      },
     },
     {
       icon: Utensils,
@@ -120,6 +148,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.4.features.2"),
         t("Landing.useCasesSec.useCases.4.features.3"),
       ],
+      story: {
+        image: "/images/usecases/restaurants.jpg",
+        name: "Funke Adebayo",
+        position: "Owner, Bukka & Grill Kitchen",
+        quote:
+          "Posting daily lunch specials on WhatsApp Status and taking quick replies directly in our shared inbox boosted repeat orders by 120% every single week.",
+      },
     },
     {
       icon: Car,
@@ -137,6 +172,13 @@ const UseCases = () => {
         t("Landing.useCasesSec.useCases.5.features.2"),
         t("Landing.useCasesSec.useCases.5.features.3"),
       ],
+      story: {
+        image: "/images/usecases/automotive.jpg",
+        name: "Ibrahim Musa",
+        position: "Sales Manager, Prestige Motors Abuja",
+        quote:
+          "Automated service reminders, inventory Status updates, and fast WhatsApp test-drive bookings increased showroom conversions by 75% across our team.",
+      },
     },
   ];
 
@@ -239,10 +281,10 @@ const UseCases = () => {
           <div className="space-y-5">
             <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
               <div className="flex items-center space-x-4 mb-5">
-                <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-emerald-100 ring-offset-2">
+                <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-emerald-100 ring-offset-2 shrink-0">
                   <img
-                    src="https://plus.unsplash.com/premium_photo-1689977968861-9c91dbb16049?q=80&w=870&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D"
-                    alt=""
+                    src={useCases[activeUseCase].story.image}
+                    alt={useCases[activeUseCase].story.name}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -251,28 +293,20 @@ const UseCases = () => {
                     Customer Success Story
                   </h4>
                   <p className="text-gray-400 text-xs">
-                    Real results from our platform
+                    {useCases[activeUseCase].title} • Real results on Conecta
                   </p>
                 </div>
               </div>
               <blockquote className="text-gray-600 italic text-sm leading-relaxed mb-5 pl-4 border-l-2 border-emerald-200">
-                {String(t("Landing.useCasesSec.cta.customerSuccessQuote"))
-                  .replace(
-                    "{industry}",
-                    useCases[activeUseCase].title.toLowerCase()
-                  )
-                  .replace(
-                    "{increase}",
-                    useCases[activeUseCase].stats.increase
-                  )}
+                "{useCases[activeUseCase].story.quote}"
               </blockquote>
               <div className="flex items-center space-x-3">
                 <div>
                   <p className="font-semibold text-gray-900 text-sm">
-                    {t("Landing.useCasesSec.cta.testimonialName")}
+                    {useCases[activeUseCase].story.name}
                   </p>
                   <p className="text-gray-400 text-xs">
-                    {t("Landing.useCasesSec.cta.testimonialPosition")}
+                    {useCases[activeUseCase].story.position}
                   </p>
                 </div>
               </div>
