@@ -622,6 +622,8 @@ useEffect(() => {
     const { selectedChannel } = useChannelContext();
     const channelId = selectedChannel?.id;
 
+    const isSuperAdmin = user?.role === "superadmin";
+
     const {
         data: aiData,
         isLoading,
@@ -629,25 +631,36 @@ useEffect(() => {
         refetch,
         isFetching,
     } = useQuery({
-        queryKey: ["/api/ai-settings/channel", channelId],
+        queryKey: isSuperAdmin ? ["/api/ai-settings"] : ["/api/ai-settings/channel", channelId],
         queryFn: async () => {
+            if (isSuperAdmin) {
+                const res = await fetch("/api/ai-settings");
+                if (!res.ok) throw new Error("Failed to fetch settings");
+                const list = await res.json();
+                if (!Array.isArray(list) || list.length === 0) return null;
+                return (
+                    list.find((s: any) => !s.channelId && s.isActive) ||
+                    list.find((s: any) => !s.channelId) ||
+                    list.find((s: any) => s.isActive) ||
+                    list[0]
+                );
+            }
             if (!channelId) return null;
             const res = await fetch(`/api/ai-settings/channel/${channelId}`);
             if (!res.ok) throw new Error("Failed to fetch settings");
             return res.json();
         },
-        enabled: !!channelId,
+        enabled: isSuperAdmin || !!channelId,
     });
 
     const aiSettings = aiData || null;
     const isAIActive = aiSettings?.isActive ?? false;
 
     const handleToggleAI = async () => {
-        // if (!aiSettings) return;
         if (!aiSettings) {
             toast({
                 title: "No settings found",
-                description: "Please add AI settings.",
+                description: "Please add AI settings in Settings → AI Settings.",
                 variant: "destructive",
             });
             return;
@@ -666,6 +679,7 @@ useEffect(() => {
             });
 
             refetch();
+            queryClient.invalidateQueries({ queryKey: ["/api/ai-settings"] });
             queryClient.invalidateQueries({ queryKey: ["/api/ai-settings/channel", channelId] });
         } catch {
             toast({
