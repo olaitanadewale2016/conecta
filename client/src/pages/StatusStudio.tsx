@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useAuth } from "@/contexts/auth-context";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
 import Header from "@/components/layout/header";
@@ -95,7 +96,15 @@ export default function StatusStudio() {
   const [scheduleMode, setScheduleMode] = useState<"now" | "schedule">("now");
   const [scheduledFor, setScheduledFor] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
-  const [aiCategory, setAiCategory] = useState("bible_bilingual");
+  const { user } = useAuth();
+  const canUseBibleStatus =
+    user?.role === "superadmin" ||
+    (Array.isArray((user as any)?.permissions) &&
+      (user as any).permissions.includes("status:bible"));
+
+  const [aiCategory, setAiCategory] = useState(
+    canUseBibleStatus ? "bible_bilingual" : "business"
+  );
 
   // Series form state
   const [seriesForm, setSeriesForm] = useState({
@@ -598,9 +607,11 @@ export default function StatusStudio() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="bible_bilingual">Bible (English + Yoruba ✝)</SelectItem>
-                          <SelectItem value="motivation">Daily Motivation</SelectItem>
+                          {canUseBibleStatus && (
+                            <SelectItem value="bible_bilingual">Bible (English + Yoruba ✝)</SelectItem>
+                          )}
                           <SelectItem value="business">Business Promo / Tip</SelectItem>
+                          <SelectItem value="motivation">Daily Motivation</SelectItem>
                           <SelectItem value="custom">Custom Topic</SelectItem>
                         </SelectContent>
                       </Select>

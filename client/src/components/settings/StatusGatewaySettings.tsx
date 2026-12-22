@@ -62,7 +62,7 @@ const PROVIDER_CARDS: {
     title: "Built-In Baileys",
     badge: "Active Default",
     description:
-      "Runs inside WhatsWay with zero extra server or Docker. Supports Status posting, QR pairing, encrypted Postgres auth, and anti-ban warm-up safeguards.",
+      "Runs inside Conecta with zero extra server or Docker. Supports Status posting, QR pairing, encrypted Postgres auth, and anti-ban warm-up safeguards.",
     icon: Radio,
     needsServer: false,
   },

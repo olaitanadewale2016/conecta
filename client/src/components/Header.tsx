@@ -233,14 +233,17 @@ const Header = () => {
               {brandSettings?.logo ? (
                 <img
                   src={brandSettings?.logo}
-                  alt={t("Landing.header.logoAlt")}
-                  className="h-10 object-contain transition-transform duration-300 group-hover:scale-105"
+                  alt={brandSettings?.title || "Conecta"}
+                  className="h-9 object-contain transition-transform duration-300 group-hover:scale-105"
                 />
               ) : (
-                <div className="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white rounded-xl p-2.5 shadow-lg shadow-emerald-500/20 transition-transform duration-300 group-hover:scale-105">
-                  <MessageSquare className="h-6 w-6" />
+                <div className="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white rounded-xl p-2 shadow-lg shadow-emerald-500/20 transition-transform duration-300 group-hover:scale-105">
+                  <MessageSquare className="h-5 w-5" />
                 </div>
               )}
+              <span className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
+                {brandSettings?.title || "Conecta"}
+              </span>
             </Link>
 
             <nav className="hidden lg:flex items-center gap-1">

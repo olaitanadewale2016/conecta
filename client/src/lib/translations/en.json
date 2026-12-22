@@ -1068,7 +1068,7 @@
             "animatedBgGreenText": "Free WhatsApp Marketing Platform - Bring Your Own API",
             "headline": "Scale Your Business with",
             "highlightText": "WhatsApp Marketing",
-            "subHeadline": "Connect your Meta WhatsApp Business API and unlock powerful automation, bulk messaging, and advanced analytics. Start free, scale unlimited.",
+            "subHeadline": "Link your WhatsApp in seconds and unlock smart automated Status updates, instant customer replies, bulk messaging, and AI-powered workflows. Start free and scale effortlessly.",
             "startTrialButton": "Start Free Trial",
             "watchDemoButton": "Watch 2-min Demo",
             "trustedByText": "Trusted by 10,000+ businesses worldwide",
@@ -1105,7 +1105,7 @@
             "subHeadline": "From bulk messaging to AI chatbots, our platform provides all the tools you need to create successful WhatsApp marketing campaigns",
             "demo": "Demo",
             "campaign_progress": "Campaign Progress",
-            "whatsAppAPI":"WHATSAPP Business CAMPAING",
+            "whatsAppAPI": "WHATSAPP Business CAMPAING",
             "featureTabs": [
                 {
                     "title": "Bulk Messaging",
@@ -1208,8 +1208,8 @@
             "subHeadline": "Our streamlined onboarding process gets you up and running with WhatsApp marketing faster than any other platform",
             "steps": [
                 {
-                    "title": "Connect Your Meta API",
-                    "description": "Bring your own WhatsApp Business API from Meta and connect it to our platform in seconds",
+                    "title": "Link Your WhatsApp",
+                    "description": "Scan a quick QR code with your phone to connect WhatsApp in under a minute—or optionally enter your own Cloud API key.",
                     "details": [
                         "Secure API integration",
                         "One-click setup process",
@@ -1409,7 +1409,7 @@
                     "company": "Grace Fountain Ministry, Lagos",
                     "image": "/images/testimonials/pastor-tunde.jpg",
                     "rating": 5,
-                    "text": "Our WhatsApp Status now shares daily Bible verses in English and Yoruba automatically with the cross divider—continuous chapter by chapter. Members reply AMEN every morning without us lifting a finger.",
+                    "text": "Our WhatsApp Status now posts inspiring daily updates and event reminders automatically every morning. Our audience replies and engages every single day without us lifting a finger.",
                     "results": "Daily bilingual devotionals all year"
                 },
                 {
@@ -3623,7 +3623,7 @@
         "channel_setting": {
             "tabName": "WhatsApp",
             "title": "WhatsApp Channels",
-            "description": "Configure your WhatsApp Business API channels for Cloud API and MM Lite",
+            "description": "Manage your connected WhatsApp numbers — link with a QR code or optionally add your own Meta Cloud API key.",
             "addChannel": "Add Channel",
             "noChannels": "No WhatsApp channels configured yet",
             "addFirstChannel": "Add your first channel",

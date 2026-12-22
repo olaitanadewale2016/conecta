@@ -126,7 +126,7 @@ export default function Settings() {
       {user?.role === "superadmin" && versionData?.version && (
         <div className="mx-6 mt-4 mb-0">
           <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">
-            <span className="font-medium">Whatsway Version {versionData.version}</span>
+            <span className="font-medium">Conecta Version {versionData.version}</span>
           </div>
         </div>
       )}
