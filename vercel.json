@@ -5,9 +5,10 @@
   "outputDirectory": "dist/public",
   "installCommand": "npm install --include=dev",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/webhooks/(.*)", "destination": "/api/index" },
-    { "source": "/webhook/(.*)", "destination": "/api/index" },
-    { "source": "/((?!assets/|uploads/|widget/).*)", "destination": "/index.html" }
+    { "source": "/api/(.*)", "destination": "https://conecta-whatsapp.onrender.com/api/$1" },
+    { "source": "/webhooks/(.*)", "destination": "https://conecta-whatsapp.onrender.com/webhooks/$1" },
+    { "source": "/webhook/(.*)", "destination": "https://conecta-whatsapp.onrender.com/webhook/$1" },
+    { "source": "/uploads/(.*)", "destination": "https://conecta-whatsapp.onrender.com/uploads/$1" },
+    { "source": "/((?!assets/|widget/).*)", "destination": "/index.html" }
   ]
 }
