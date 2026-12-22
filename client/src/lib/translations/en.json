@@ -1065,10 +1065,10 @@
             ]
         },
         "heroSec": {
-            "animatedBgGreenText": "Free WhatsApp Marketing Platform - Bring Your Own API",
+            "animatedBgGreenText": "All-in-One WhatsApp Automation & Smart Status Platform",
             "headline": "Scale Your Business with",
             "highlightText": "WhatsApp Marketing",
-            "subHeadline": "Link your WhatsApp in seconds and unlock smart automated Status updates, instant customer replies, bulk messaging, and AI-powered workflows. Start free and scale effortlessly.",
+            "subHeadline": "Link your WhatsApp in seconds by scanning a QR code and unlock automated Status updates, instant AI replies, campaigns, and a shared team inbox—all built in.",
             "startTrialButton": "Start Free Trial",
             "watchDemoButton": "Watch 2-min Demo",
             "trustedByText": "Trusted by 10,000+ businesses worldwide",
@@ -1512,7 +1512,7 @@
             "introTagline": "Simple, Transparent Pricing",
             "headlinePre": "Choose Your",
             "headlineHighlight": "Perfect Plan",
-            "subHeadline": "Start free and scale as you grow. All plans include your own Meta API integration and unlimited message sending.",
+            "subHeadline": "Start free and scale as your business grows. Every plan includes built-in WhatsApp linking, AI automation, and simple Naira billing via Paystack.",
             "billingToggle": {
                 "monthly": "Monthly",
                 "annual": "Annual",
@@ -1543,8 +1543,8 @@
                 "title": "Frequently Asked Questions",
                 "questions": [
                     {
-                        "q": "Do I need my own WhatsApp Business API?",
-                        "a": "Yes, you need to bring your own Meta WhatsApp Business API. This ensures you have full control over your data and messaging."
+                        "q": "Do I need my own WhatsApp API key?",
+                        "a": "No! Conecta comes ready out of the box—just scan a QR code to link your WhatsApp number in seconds. Power users can also optionally connect their own Cloud API key anytime."
                     },
                     {
                         "q": "Is there a setup fee?",
@@ -2472,7 +2472,7 @@
         "hero": {
             "title": "Get in",
             "titleHighlight": "Touch",
-            "subtitle": "Have questions about WPSaaS? We're here to help you succeed with WhatsApp marketing."
+            "subtitle": "Have questions about Conecta? We're here to help you succeed with WhatsApp marketing."
         },
         "form": {
             "heading": "Send us a Message",
@@ -2514,15 +2514,15 @@
         },
         "faq": {
             "heading": "Frequently Asked Questions",
-            "subtitle": "Quick answers to common questions about WPSaaS",
+            "subtitle": "Quick answers to common questions about Conecta",
             "questions": [
                 {
-                    "q": "How quickly can I get started with WPSaaS?",
-                    "a": "You can be up and running in under 5 minutes. Simply sign up, connect your Meta WhatsApp Business API, and start sending campaigns."
+                    "q": "How quickly can I get started with Conecta?",
+                    "a": "Simply sign up, scan a QR code to link your WhatsApp, and start running automated Status updates, replies, and campaigns right away."
                 },
                 {
-                    "q": "Do you provide WhatsApp Business API?",
-                    "a": "No, you need to bring your own Meta WhatsApp Business API. This ensures you have full control over your data and messaging costs."
+                    "q": "How do I connect my WhatsApp number?",
+                    "a": "Conecta comes ready out of the box—just scan a QR code inside your dashboard to link your WhatsApp number in under a minute. You can also connect your own Cloud API key optionally."
                 },
                 {
                     "q": "What kind of support do you offer?",
@@ -2603,7 +2603,7 @@
             }
         },
         "benefits": {
-            "heading": "Why Work at WPSaaS?",
+            "heading": "Why Work at Conecta?",
             "subtitle": "We offer competitive benefits and a great work environment",
             "list": [
                 {
@@ -2664,7 +2664,7 @@
         "hero": {
             "title": "Success",
             "titleHighlight": "Stories",
-            "subtitle": "Discover how businesses across industries are achieving remarkable results with WPSaaS WhatsApp marketing platform."
+            "subtitle": "Discover how businesses across industries are achieving remarkable results with Conecta WhatsApp marketing platform."
         },
         "cta": {
             "buttonText": "Read Full Case Study",
@@ -2752,8 +2752,8 @@
                         "text": "WhatsApp Business API is a powerful platform that allows businesses to communicate with customers at scale. Unlike the regular WhatsApp Business app, the API enables automated messaging, integrations, and advanced features."
                     },
                     {
-                        "title": "Why Choose WPSaaS?",
-                        "text": "WPSaaS provides a user-friendly interface for the WhatsApp Business API, allowing you to create campaigns, automate responses, and track performance without technical complexity."
+                        "title": "Why Choose Conecta?",
+                        "text": "Conecta provides a user-friendly interface for the WhatsApp Business API, allowing you to create campaigns, automate responses, and track performance without technical complexity."
                     },
                     {
                         "title": "Prerequisites",
@@ -2769,8 +2769,8 @@
                         "text": "Visit the Meta Business Platform and create a WhatsApp Business API account. You'll receive API credentials including your phone number ID, access token, and webhook URL."
                     },
                     {
-                        "title": "Step 2: Connect to WPSaaS",
-                        "text": "In your WPSaaS dashboard, navigate to Settings > API Configuration. Enter your Meta API credentials and test the connection to ensure everything is working properly."
+                        "title": "Step 2: Connect to Conecta",
+                        "text": "In your Conecta dashboard, navigate to Settings > API Configuration. Enter your Meta API credentials and test the connection to ensure everything is working properly."
                     },
                     {
                         "title": "Step 3: Verify Your Business",
@@ -2783,7 +2783,7 @@
                 "items": [
                     {
                         "title": "Campaign Types",
-                        "text": "WPSaaS supports various campaign types: Broadcast messages for announcements, Drip campaigns for nurturing leads, Triggered messages based on user actions, Promotional campaigns for sales and offers"
+                        "text": "Conecta supports various campaign types: Broadcast messages for announcements, Drip campaigns for nurturing leads, Triggered messages based on user actions, Promotional campaigns for sales and offers"
                     },
                     {
                         "title": "Message Templates",
@@ -2879,7 +2879,7 @@
         },
         "cta": {
             "heading": "Ready to Start Your WhatsApp Marketing Journey?",
-            "subtitle": "Put this guide into action with WPSaaS's powerful platform",
+            "subtitle": "Put this guide into action with Conecta's powerful platform",
             "button": "Start Free Trial"
         }
     },
