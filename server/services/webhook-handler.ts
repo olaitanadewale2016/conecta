@@ -657,17 +657,13 @@ export class WebhookHandler {
    * tell apart no-settings from a configured-but-skipped channel.
    */
   static async recordNonContentSkip(channelId: string): Promise<void> {
-    const aiRow = await db
-      .select()
-      .from(aiSettings)
-      .where(eq(aiSettings.channelId, channelId))
-      .limit(1);
-    const row = aiRow[0];
+    const { getActiveAISettingsForChannel } = await import("./ai.service");
+    const row = await getActiveAISettingsForChannel(channelId);
     if (!row) {
       await this.recordAISkip(channelId, "no-settings");
       return;
     }
-    await this.recordAISkip(channelId, "non-text-message", row.id);
+    await this.recordAISkip(channelId, "non-text-message", (row as any).id);
   }
 
   private static async handleAIAutoReply(
@@ -683,23 +679,18 @@ export class WebhookHandler {
     // `inactive` and `no-api-key` — can write back diagnostic state.
     // Returning the WHOLE row (not filtered by isActive) is what lets
     // us tell the operator their toggle is off vs. truly missing.
-    const aiSetting = await db
-      .select()
-      .from(aiSettings)
-      .where(eq(aiSettings.channelId, channelId))
-      .limit(1);
-
-    const activeAI = aiSetting?.[0];
+    const { getActiveAISettingsForChannel } = await import("./ai.service");
+    const activeAI = await getActiveAISettingsForChannel(channelId);
     if (!activeAI) {
       await this.recordAISkip(channelId, "no-settings");
       return;
     }
-    if (!activeAI.isActive) {
-      await this.recordAISkip(channelId, "inactive", activeAI.id);
+    if (activeAI.isActive === false) {
+      await this.recordAISkip(channelId, "inactive", (activeAI as any).id);
       return;
     }
     if (!activeAI.apiKey) {
-      await this.recordAISkip(channelId, "no-api-key", activeAI.id);
+      await this.recordAISkip(channelId, "no-api-key", (activeAI as any).id);
       return;
     }
 

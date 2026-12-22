@@ -593,7 +593,10 @@ getCampaignByUserID: asyncHandler(async (req, res) => {
       : null;
 
     let apiHasLto = false;
-    if (template.whatsappTemplateId) {
+    const isDirectApiChannel =
+      !String(channel.phoneNumberId || "").startsWith("baileys_") &&
+      !String(template.whatsappTemplateId || "").startsWith("baileys_");
+    if (template.whatsappTemplateId && isDirectApiChannel) {
       try {
         const ltoResp = await fetch(
           `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${template.whatsappTemplateId}`,
@@ -1048,7 +1051,10 @@ async function _runCampaignQueuePopulation(campaignId: string, campaignData: any
   }
 
   let hasLimitedTimeOffer = false;
-  if (template.whatsappTemplateId) {
+  const isDirectChannel =
+    !String(channel.phoneNumberId || "").startsWith("baileys_") &&
+    !String(template.whatsappTemplateId || "").startsWith("baileys_");
+  if (template.whatsappTemplateId && isDirectChannel) {
     try {
       const metaResp = await fetch(
         `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${template.whatsappTemplateId}`,
