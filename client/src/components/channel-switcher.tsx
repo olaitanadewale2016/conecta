@@ -175,12 +175,16 @@ export function ChannelSwitcher() {
   }, [channels]);
 
   useEffect(() => {
+    // Wait for BOTH queries before deciding there are no channels
+    if (isLoading || isActiveChannelLoading) return;
+
     if (channels.length === 0) {
-      if (!isActiveChannelLoading) {
-        setShowModal(true);
-      }
+      setShowModal(true);
       return;
     }
+
+    // Channels are loaded — ensure the empty-state modal is never left open
+    setShowModal(false);
 
     const savedId =
       typeof window !== "undefined"
@@ -198,7 +202,7 @@ export function ChannelSwitcher() {
       setSelectedChannel(target);
       checkChannelHealth(target.id, target.name || target.phoneNumber || "Unknown", false);
     }
-  }, [activeChannel, isActiveChannelLoading, channels, selectedChannelId, setSelectedChannel, checkChannelHealth]);
+  }, [activeChannel, isLoading, isActiveChannelLoading, channels, selectedChannelId, setSelectedChannel, checkChannelHealth]);
 
   useEffect(() => {
     const channel = channels.find((c) => c.id === selectedChannelId);
