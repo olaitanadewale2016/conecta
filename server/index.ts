@@ -55,7 +55,7 @@ import { csrfMiddleware, csrfTokenEndpoint } from "./middlewares/csrf.middleware
 
 
 const app = express();
-app.set("trust proxy", 1);
+app.set("trust proxy", true);
 const httpServer = createServer(app);
 
 // ============================================
@@ -479,7 +479,7 @@ io.isConversationActive = function (conversationId: string) {
 // `req.get('host')` reflect the real public URL behind our reverse proxy.
 // Required for the public-origin auto-detection used to build absolute
 // URLs in notification emails.
-app.set("trust proxy", 1);
+app.set("trust proxy", true);
 
 app.use((_req, res, next) => {
   res.setHeader(DIPLOY_HEADER_KEY, DIPLOY_HEADER_VALUE);
