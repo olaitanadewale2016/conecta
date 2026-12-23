@@ -290,8 +290,8 @@ export const createChannel = asyncHandler(async (req: Request, res: Response) =>
   validatedChannel.createdBy = createdBy;
   validatedChannel.connectionMethod = 'manual';
   
-  // If this is set as active, deactivate all other channels
-  if (validatedChannel.isActive) {
+  // Keep existing connected channels active when adding a new channel on multi-channel plans
+  if (req.body.deactivateOthers === true && validatedChannel.isActive) {
     const channels = await storage.getChannelsByUserId(createdBy);
     for (const channel of channels) {
       if (channel.isActive) {
@@ -807,8 +807,9 @@ export const updateChannel = asyncHandler(async (req: Request, res: Response) =>
     throw new AppError(404, 'No active channel found');
   }
   
-  // If setting this channel as active, deactivate all others
-  if (req.body.isActive === true) {
+  // Keep all other connected channels active when switching between multiple channels
+  // (only deactivate others if caller explicitly requests deactivateOthers: true).
+  if (req.body.isActive === true && req.body.deactivateOthers === true) {
     const channels = await storage.getChannelsByUserId(userId);
     for (const channel of channels) {
       if (channel.id !== id && channel.isActive) {
@@ -849,6 +850,32 @@ export const deleteChannel = asyncHandler(async (req: Request, res: Response) =>
 
   if (user.role !== 'superadmin' && channel.createdBy !== user.id) {
     return res.status(403).json({ error: 'Access denied' });
+  }
+
+  // Permanently stop, log out, and remove any linked WhatsApp Web/Baileys sessions
+  // so the socket never reconnects and auto-recreates the deleted channel.
+  try {
+    const { pool } = await import('../db');
+    const { disconnectBaileysSession } = await import(
+      '../services/whatsapp-transport/baileys.adapter'
+    );
+    const digits = String(channel.phoneNumber || channel.phoneNumberId || '').replace(/\D/g, '');
+    const sessionRows = await pool.query(
+      `SELECT id FROM whatsapp_sessions
+       WHERE channel_id = $1
+          OR (user_id = $2 AND $3 <> '' AND regexp_replace(COALESCE(phone_number, ''), '\\D', '', 'g') = $3)`,
+      [id, channel.createdBy, digits]
+    );
+    for (const row of sessionRows.rows) {
+      try {
+        await disconnectBaileysSession(row.id);
+      } catch (e: any) {
+        console.warn('[deleteChannel] disconnectBaileysSession warning:', e?.message);
+      }
+      await pool.query(`DELETE FROM whatsapp_sessions WHERE id = $1`, [row.id]);
+    }
+  } catch (err: any) {
+    console.warn('[deleteChannel] Failed to clean linked whatsapp_sessions:', err?.message);
   }
 
   const success = await storage.deleteChannel(id);

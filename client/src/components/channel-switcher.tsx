@@ -175,17 +175,30 @@ export function ChannelSwitcher() {
   }, [channels]);
 
   useEffect(() => {
-    if (activeChannel) {
-      setSelectedChannelId(activeChannel.id);
-      setSelectedChannel(activeChannel);
-      const name = activeChannel.name || activeChannel.phoneNumber || "Unknown";
-      checkChannelHealth(activeChannel.id, name, false);
-    } else if (!isActiveChannelLoading && channels.length === 0) {
-      setShowModal(true);
-    } else if (!isActiveChannelLoading && channels.length > 0) {
-      handleChannelChange(channels[0].id);
+    if (channels.length === 0) {
+      if (!isActiveChannelLoading) {
+        setShowModal(true);
+      }
+      return;
     }
-  }, [activeChannel, isActiveChannelLoading, setSelectedChannel, checkChannelHealth]);
+
+    const savedId =
+      typeof window !== "undefined"
+        ? localStorage.getItem("conecta_selected_channel_id")
+        : null;
+    const matchedSaved = savedId ? channels.find((c) => c.id === savedId) : null;
+    const target =
+      matchedSaved ||
+      (activeChannel && channels.find((c) => c.id === activeChannel.id)) ||
+      channels.find((c) => c.isActive) ||
+      channels[0];
+
+    if (target && target.id !== selectedChannelId) {
+      setSelectedChannelId(target.id);
+      setSelectedChannel(target);
+      checkChannelHealth(target.id, target.name || target.phoneNumber || "Unknown", false);
+    }
+  }, [activeChannel, isActiveChannelLoading, channels, selectedChannelId, setSelectedChannel, checkChannelHealth]);
 
   useEffect(() => {
     const channel = channels.find((c) => c.id === selectedChannelId);
@@ -195,20 +208,19 @@ export function ChannelSwitcher() {
   }, [selectedChannelId, channels, setSelectedChannel]);
 
   const updateChannelMutation = useMutation({
-    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
-      if (isActive) {
-        await Promise.all(
-          channels.map(async (channel) => {
-            await apiRequest("PUT", `/api/channels/${channel.id}`, {
-              isActive: false,
-            });
-          })
-        );
+    mutationFn: async ({ id }: { id: string; isActive: boolean }) => {
+      // Only persist the switched selection locally; NEVER mark other connected
+      // channels as isActive: false so every active channel stays visibly active.
+      if (typeof window !== "undefined") {
+        localStorage.setItem("conecta_selected_channel_id", id);
       }
-
-      const res = await apiRequest("PUT", `/api/channels/${id}`, { isActive });
-      if (!res.ok) throw new Error("Failed to update channel");
-      return res.json();
+      const selected = channels.find((c) => c.id === id);
+      if (selected && !selected.isActive) {
+        const res = await apiRequest("PUT", `/api/channels/${id}`, { isActive: true });
+        if (!res.ok) throw new Error("Failed to update channel");
+        return res.json();
+      }
+      return selected || { id };
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({
@@ -219,19 +231,22 @@ export function ChannelSwitcher() {
       });
       toast({
         title: "Channel switched",
-        description: "Active channel has been updated. All data refreshed.",
+        description: "Switched workspace view. All connected channels remain active.",
       });
     },
   });
 
   const handleChannelChange = (channelId: string) => {
     setSelectedChannelId(channelId);
-    updateChannelMutation.mutate({ id: channelId, isActive: true });
-
+    if (typeof window !== "undefined") {
+      localStorage.setItem("conecta_selected_channel_id", channelId);
+    }
     const channel = channels.find(c => c.id === channelId);
     if (channel) {
+      setSelectedChannel(channel);
       checkChannelHealth(channelId, channel.name || channel.phoneNumber || channelId, true);
     }
+    updateChannelMutation.mutate({ id: channelId, isActive: true });
   };
 
   const getHealthDot = (channelId: string) => {
