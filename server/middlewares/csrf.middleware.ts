@@ -70,6 +70,7 @@ function isExemptPath(path: string): boolean {
   if (path.startsWith("/webhook/")) return true;
   if (path.startsWith("/api/webhooks")) return true;
   if (path.startsWith("/api/widget/")) return true;
+  if (path.startsWith("/api/public/")) return true;
   if (path.startsWith("/api/v1/")) return true;
   if (path === "/api/auth/login") return true;
   if (path === "/api/auth/register") return true;

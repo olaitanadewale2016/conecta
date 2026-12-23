@@ -17,6 +17,7 @@
 
 // SignupPopupHandler.tsx - Complete Updated Component
 import { useState, useEffect } from "react";
+import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import {
   X,
@@ -32,13 +33,22 @@ import { AppSettings } from "@/types/types";
 
 export function SignupPopupHandler() {
   const { isAuthenticated } = useAuth();
+  const [location] = useLocation();
   const [showPopup, setShowPopup] = useState(false);
   const [email, setEmail] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
 
+  const isSuppressedRoute =
+    location.startsWith("/book/") ||
+    location === "/book" ||
+    location.startsWith("/widget-chat");
+
   useEffect(() => {
-    // Only for unauthenticated users
-    if (isAuthenticated) return;
+    // Only for unauthenticated users on marketing pages (never on booking/widget pages)
+    if (isAuthenticated || isSuppressedRoute) {
+      setShowPopup(false);
+      return;
+    }
 
     const popupShown = sessionStorage.getItem("signupPopupShown");
     if (popupShown === "true") return;
@@ -68,7 +78,7 @@ export function SignupPopupHandler() {
       clearTimeout(timer);
       window.removeEventListener("scroll", handleScroll);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, isSuppressedRoute]);
 
   const handleClose = () => {
     setShowPopup(false);
@@ -93,8 +103,8 @@ export function SignupPopupHandler() {
 
   const appName = brandSettings?.title ?? "";
 
-  // Don't show if authenticated or popup not triggered
-  if (!showPopup || isAuthenticated) return null;
+  // Don't show if authenticated, suppressed route, or popup not triggered
+  if (!showPopup || isAuthenticated || isSuppressedRoute) return null;
 
   // Success state
   if (isSubmitted) {
