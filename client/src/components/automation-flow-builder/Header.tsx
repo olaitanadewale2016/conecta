@@ -55,18 +55,18 @@ export function Header({
   isDemo,
 }: HeaderProps) {
   return (
-    <div className="bg-white border-b border-gray-200 px-4 py-2.5 flex items-center justify-between gap-4">
-      <div className="flex items-center gap-3">
+    <div className="bg-white border-b border-gray-200 px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         <button
           onClick={onClose}
-          className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-gray-700 transition-colors"
+          className="w-8 h-8 shrink-0 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-gray-700 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
 
-        <div className="h-6 w-px bg-gray-200" />
+        <div className="hidden sm:block h-6 w-px bg-gray-200" />
 
-        <div className="flex flex-col">
+        <div className="flex flex-col min-w-0 flex-1">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -82,12 +82,12 @@ export function Header({
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5">
-        <div className="flex items-center gap-1.5 bg-gray-50 rounded-lg px-2.5 py-1.5 border border-gray-200">
-          <Zap className="w-3 h-3 text-gray-400" />
-          <span className="text-[11px] text-gray-500">Trigger:</span>
+      <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+        <div className="flex items-center gap-1.5 bg-gray-50 rounded-lg px-2 py-1 border border-gray-200 min-w-0">
+          <Zap className="w-3 h-3 text-gray-400 shrink-0" />
+          <span className="hidden sm:inline text-[11px] text-gray-500">Trigger:</span>
           <Select value={trigger} onValueChange={setTrigger}>
-            <SelectTrigger className="h-5 text-[11px] w-[130px] border-none bg-transparent shadow-none p-0 focus:ring-0 font-medium text-gray-700">
+            <SelectTrigger className="h-5 text-[11px] w-[125px] sm:w-[130px] border-none bg-transparent shadow-none p-0 focus:ring-0 font-medium text-gray-700">
               <SelectValue placeholder="Select trigger" />
             </SelectTrigger>
             <SelectContent>
@@ -110,7 +110,7 @@ export function Header({
 
         <Badge
           variant="outline"
-          className={`text-[10px] h-5 px-2 font-medium rounded ${
+          className={`hidden md:inline-flex text-[10px] h-5 px-2 font-medium rounded ${
             automation?.id
               ? "bg-blue-50 text-blue-600 border-blue-200"
               : "bg-green-50 text-green-600 border-green-200"

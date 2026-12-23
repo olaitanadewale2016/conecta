@@ -589,7 +589,7 @@ export default function Automations() {
       )}
 
       <Dialog open={showFlowBuilder} onOpenChange={(open) => { if (!open) handleCloseFlowBuilder(); else setShowFlowBuilder(true); }}>
-        <DialogContent className="max-w-[95vw] w-full h-[90vh] p-0 [&>button.absolute]:hidden">
+        <DialogContent className="w-screen h-[100dvh] max-w-none rounded-none lg:max-w-[95vw] lg:w-full lg:h-[90vh] lg:rounded-lg p-0 overflow-hidden [&>button.absolute]:hidden">
           <DialogHeader className="sr-only">
             <DialogTitle>Automation Flow Builder</DialogTitle>
             <DialogDescription>

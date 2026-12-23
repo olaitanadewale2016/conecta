@@ -206,7 +206,7 @@ const nodeCategories = [
 export function Sidebar({ onAddNode }: SidebarProps) {
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="col-span-2 bg-white flex flex-col border-r border-gray-200 overflow-hidden">
+      <div className="h-full w-full lg:col-span-2 bg-white flex flex-col lg:border-r border-gray-200 overflow-hidden">
         <div className="px-3 py-2.5 border-b border-gray-200">
           <div className="font-semibold text-xs text-gray-900">Flow Nodes</div>
           <div className="text-[10px] text-gray-400 mt-0.5">Click to add · hover <Info className="w-2.5 h-2.5 inline" /> for help</div>
@@ -218,7 +218,7 @@ export function Sidebar({ onAddNode }: SidebarProps) {
               <div className="text-[9px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 px-0.5">
                 {category.label}
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2 lg:gap-1.5">
                 {category.items.map((item) => {
                   const Icon = item.icon;
                   return (

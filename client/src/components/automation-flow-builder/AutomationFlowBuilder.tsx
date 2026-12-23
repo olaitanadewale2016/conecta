@@ -497,24 +497,21 @@ useEffect(() => {
     custom: (props: any) => <CustomEdge {...props} setEdges={setEdges} />,
   }), [setEdges]);
 
+  const [mobileTab, setMobileTab] = useState<"nodes" | "canvas" | "config">("canvas");
+
+  const handleAddNodeResponsive = useCallback(
+    (kind: NodeKind) => {
+      addNode(kind);
+      setMobileTab("canvas");
+    },
+    [addNode]
+  );
+
   return (
-    <div className="h-screen w-full grid grid-cols-12 bg-gray-50">
-      <Sidebar onAddNode={addNode} />
-
-      <div className="col-span-7 flex flex-col">
+    <div className="h-full w-full flex flex-col lg:grid lg:grid-cols-12 bg-gray-50 overflow-hidden">
+      {/* Mobile Header (shown above tabbed panels on < lg) */}
+      <div className="lg:hidden shrink-0">
         <Header
-          // name={name}
-          // setName={setName}
-          // description={description}
-          // setDescription={setDescription}
-          // trigger={trigger}
-          // setTrigger={setTrigger}
-          // automation={automation}
-          // onClose={onClose}
-          // onSave={handleSave}
-          // isSaving={saveMutation.isPending}
-          // isDemo={user?.username === "demouser"}
-
           name={name}
           setName={setName}
           description={description}
@@ -527,8 +524,32 @@ useEffect(() => {
           isSaving={saveMutation.isPending}
           isDemo={user?.username === "demouser"}
         />
+      </div>
 
-        <div className="flex-1">
+      {/* Nodes Sidebar (full-width tab on mobile, col-span-2 on desktop) */}
+      <div className={`${mobileTab === "nodes" ? "flex flex-1 min-h-0" : "hidden"} lg:flex lg:col-span-2 lg:h-full overflow-hidden`}>
+        <Sidebar onAddNode={handleAddNodeResponsive} />
+      </div>
+
+      {/* Canvas Column (full-width tab on mobile, col-span-7 on desktop) */}
+      <div className={`${mobileTab === "canvas" ? "flex flex-1 min-h-0" : "hidden"} lg:flex lg:col-span-7 flex-col min-w-0 lg:h-full`}>
+        <div className="hidden lg:block">
+          <Header
+            name={name}
+            setName={setName}
+            description={description}
+            setDescription={setDescription}
+            trigger={trigger}
+            setTrigger={setTrigger}
+            automation={automation}
+            onClose={onClose}
+            onSave={handleSave}
+            isSaving={saveMutation.isPending}
+            isDemo={user?.username === "demouser"}
+          />
+        </div>
+
+        <div className="flex-1 min-h-0">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -536,7 +557,12 @@ useEffect(() => {
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             nodeTypes={nodeTypes}
-            onNodeClick={onNodeClick}
+            onNodeClick={(e, n) => {
+              onNodeClick(e, n);
+              if (window.innerWidth < 1024) {
+                setMobileTab("config");
+              }
+            }}
             onInit={onInit}
             fitView
             edgeTypes={edgeTypes}
@@ -546,7 +572,7 @@ useEffect(() => {
               nodeColor="#f1f5f9"
               nodeBorderRadius={8}
               maskColor="rgba(241,245,249,0.7)"
-              className="!bg-white !border !border-gray-200 !rounded-lg !shadow-sm"
+              className="!hidden sm:!block !bg-white !border !border-gray-200 !rounded-lg !shadow-sm"
             />
             <Controls className="!bg-white !border !border-gray-200 !rounded-lg !shadow-sm" />
             <Background color="#e2e8f0" gap={20} size={1} />
@@ -554,7 +580,8 @@ useEffect(() => {
         </div>
       </div>
 
-      <div className="col-span-3 border-l border-gray-200 bg-white overflow-hidden min-h-0">
+      {/* Config Panel (full-width tab on mobile, col-span-3 on desktop) */}
+      <div className={`${mobileTab === "config" ? "flex flex-1 min-h-0" : "hidden"} lg:block lg:col-span-3 border-l border-gray-200 bg-white overflow-y-auto min-h-0 lg:h-full`}>
         <ConfigPanel
           selected={selectedNode}
           trigger={trigger}
@@ -562,11 +589,51 @@ useEffect(() => {
           setTriggerConfig={setTriggerConfig}
           nodes={nodes}
           onChange={patchSelected}
-          onDelete={deleteNode}
+          onDelete={() => {
+            deleteNode();
+            setMobileTab("canvas");
+          }}
           templates={templates as Template[]}
           members={members as Member[]}
           channelId={channelId}
         />
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <div className="lg:hidden shrink-0 grid grid-cols-3 border-t border-gray-200 bg-white">
+        <button
+          type="button"
+          onClick={() => setMobileTab("nodes")}
+          className={`py-2.5 text-xs font-medium border-t-2 transition-colors ${
+            mobileTab === "nodes"
+              ? "border-primary text-primary bg-primary/5"
+              : "border-transparent text-gray-600"
+          }`}
+        >
+          + Flow Nodes
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab("canvas")}
+          className={`py-2.5 text-xs font-medium border-t-2 transition-colors ${
+            mobileTab === "canvas"
+              ? "border-primary text-primary bg-primary/5"
+              : "border-transparent text-gray-600"
+          }`}
+        >
+          Canvas ({nodes.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab("config")}
+          className={`py-2.5 text-xs font-medium border-t-2 transition-colors ${
+            mobileTab === "config"
+              ? "border-primary text-primary bg-primary/5"
+              : "border-transparent text-gray-600"
+          }`}
+        >
+          {selectedNode ? "Edit Node" : "Settings"}
+        </button>
       </div>
     </div>
   );
