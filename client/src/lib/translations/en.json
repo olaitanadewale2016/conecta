@@ -2708,9 +2708,9 @@
     },
     "whatsappGuide": {
         "hero": {
-            "title": "WhatsApp Marketing",
-            "titleHighlight": "Complete Guide",
-            "subtitle": "Everything you need to know about WhatsApp Business API, marketing strategies, and best practices to grow your business."
+            "title": "Conecta WhatsApp Guide",
+            "titleHighlight": "Setup & Growth Playbook",
+            "subtitle": "Everything you need to connect your WhatsApp in seconds, automate daily Status updates, run campaigns, and reply faster with AI."
         },
         "sections": [
             {
@@ -2719,15 +2719,15 @@
             },
             {
                 "id": "setup",
-                "title": "API Setup"
+                "title": "Connecting WhatsApp"
             },
             {
                 "id": "campaigns",
-                "title": "Creating Campaigns"
+                "title": "Campaigns & Status"
             },
             {
                 "id": "automation",
-                "title": "Automation"
+                "title": "AI & Automation"
             },
             {
                 "id": "best-practices",
@@ -2735,7 +2735,7 @@
             },
             {
                 "id": "compliance",
-                "title": "Compliance"
+                "title": "Safety & Limits"
             }
         ],
         "sidebarTitle": "Guide Sections",
@@ -2745,141 +2745,141 @@
         },
         "content": {
             "getting-started": {
-                "title": "Getting Started with WhatsApp Marketing",
+                "title": "Getting Started with Conecta",
                 "items": [
                     {
-                        "title": "What is WhatsApp Business API?",
-                        "text": "WhatsApp Business API is a powerful platform that allows businesses to communicate with customers at scale. Unlike the regular WhatsApp Business app, the API enables automated messaging, integrations, and advanced features."
+                        "title": "What Is Conecta?",
+                        "text": "Conecta is an all-in-one WhatsApp automation, shared inbox, campaign, and smart Status platform built for modern businesses and teams—ready out of the box with no technical setup."
                     },
                     {
-                        "title": "Why Choose Conecta?",
-                        "text": "Conecta provides a user-friendly interface for the WhatsApp Business API, allowing you to create campaigns, automate responses, and track performance without technical complexity."
+                        "title": "Why Teams Choose Conecta",
+                        "text": "Link your WhatsApp number in under a minute by scanning a QR code, automate daily custom Status posts, launch bulk campaigns, and let built-in AI handle routine customer questions—all billed simply in Naira via Paystack."
                     },
                     {
-                        "title": "Prerequisites",
-                        "text": "Before getting started, you'll need: A verified WhatsApp Business API account from Meta, A business phone number, Basic understanding of your target audience"
+                        "title": "What You Need",
+                        "text": "Just an active WhatsApp or WhatsApp Business number on your phone and a free Conecta account. Connecting your own Meta Cloud API key is completely optional."
                     }
                 ]
             },
             "setup": {
-                "title": "Setting Up Your WhatsApp Business API",
+                "title": "Connecting Your WhatsApp Number",
                 "items": [
                     {
-                        "title": "Step 1: Get Your Meta API Credentials",
-                        "text": "Visit the Meta Business Platform and create a WhatsApp Business API account. You'll receive API credentials including your phone number ID, access token, and webhook URL."
+                        "title": "Step 1: Sign Up for Conecta",
+                        "text": "Create your free account (1 WhatsApp channel and up to 500 contacts included) and sign in to your dashboard."
                     },
                     {
-                        "title": "Step 2: Connect to Conecta",
-                        "text": "In your Conecta dashboard, navigate to Settings > API Configuration. Enter your Meta API credentials and test the connection to ensure everything is working properly."
+                        "title": "Step 2: Link Your Phone via QR Code",
+                        "text": "Go to Settings → Channels → Connect WhatsApp → Link Phone via QR Code. Open WhatsApp on your phone, tap Linked Devices → Link a Device, and scan the QR code on screen."
                     },
                     {
-                        "title": "Step 3: Verify Your Business",
-                        "text": "Complete the business verification process with Meta. This typically involves providing business documents and may take 1-3 business days to complete."
+                        "title": "Step 3: Optional — Connect Your Own Cloud API Key",
+                        "text": "Prefer Meta Cloud API for high-volume approved marketing templates or native URL buttons? Choose “Connect Your Own WhatsApp API Key” inside Settings → Channels anytime."
                     }
                 ]
             },
             "campaigns": {
-                "title": "Creating Effective WhatsApp Campaigns",
+                "title": "Campaigns, Templates & Smart Status",
                 "items": [
                     {
-                        "title": "Campaign Types",
-                        "text": "Conecta supports various campaign types: Broadcast messages for announcements, Drip campaigns for nurturing leads, Triggered messages based on user actions, Promotional campaigns for sales and offers"
+                        "title": "Direct & Bulk Campaigns",
+                        "text": "Send personalized updates directly from the Contacts page (Normal Message or Template Message) or launch scheduled bulk campaigns to contact groups and CSV lists."
                     },
                     {
-                        "title": "Message Templates",
-                        "text": "Create templates in your Meta Business Manager and sync them. Templates can include text, images, videos, and interactive buttons."
+                        "title": "Reusable Templates with Interactive Choices",
+                        "text": "Create message templates with variables, media headers, clickable website/phone links, and quick-reply buttons that deliver as interactive tappable options for customers."
                     },
                     {
-                        "title": "Audience Segmentation",
-                        "text": "Segment your audience based on demographics, behavior, purchase history, and engagement levels. This ensures your messages are relevant and improve engagement rates."
+                        "title": "Automated WhatsApp Status Studio",
+                        "text": "Schedule daily promos, tips, or announcements in Status Studio with AI quick drafts and custom timing so your WhatsApp Status stays active and engaging every day."
                     }
                 ]
             },
             "automation": {
-                "title": "WhatsApp Marketing Automation",
+                "title": "AI Replies & Workflow Automation",
                 "items": [
                     {
-                        "title": "Workflow Automation",
-                        "text": "Create automated workflows that respond to customer actions. Examples include welcome sequences for new subscribers, abandoned cart recovery, appointment reminders, and follow-up messages."
+                        "title": "Built-In AI Assistant",
+                        "text": "Conecta handles the AI configuration for you centrally—no external API keys required from users. Turn on automated replies to greet customers, answer FAQs, and respond faster 24/7."
                     },
                     {
-                        "title": "Chatbot Integration",
-                        "text": "Deploy AI-powered chatbots to handle common queries, qualify leads, and provide 24/7 customer support. Chatbots can seamlessly hand over to human agents when needed."
+                        "title": "Shared Team Inbox",
+                        "text": "Collaborate in real time with your team, see live delivery and read checkmarks, show typing indicators when replying, and assign conversations smoothly."
                     },
                     {
-                        "title": "Trigger-Based Messaging",
-                        "text": "Set up triggers based on customer behavior, time delays, or external events. This ensures timely and relevant communication with your audience."
+                        "title": "Workflow Automations",
+                        "text": "Build automated reply sequences triggered by incoming messages, keywords, or scheduled campaigns to convert more leads with less manual work."
                     }
                 ]
             },
             "best-practices": {
-                "title": "WhatsApp Marketing Best Practices",
+                "title": "Best Practices for High Engagement",
                 "items": [
                     {
-                        "title": "Respect User Privacy",
-                        "text": "Always obtain explicit consent before messaging users. Provide clear opt-out options and respect user preferences. Never purchase contact lists or send unsolicited messages."
+                        "title": "Message People Who Know You",
+                        "text": "Focus on opted-in customers, warm leads, and active contacts. Always respect STOP or opt-out replies immediately to protect your reputation."
                     },
                     {
-                        "title": "Timing and Frequency",
-                        "text": "Send messages at appropriate times based on your audience's time zone. Avoid over-messaging - quality over quantity is key. Monitor engagement rates and adjust frequency accordingly."
+                        "title": "Keep Status Posts Consistent & Valuable",
+                        "text": "Mix helpful tips, product drops, reminders, and conversation starters spaced naturally throughout the day so viewers reply instead of muting."
                     },
                     {
-                        "title": "Personalization",
-                        "text": "Use customer data to personalize messages. Include names, purchase history, and relevant offers. Personalized messages have significantly higher engagement rates."
+                        "title": "Personalize Every Message",
+                        "text": "Use contact names and relevant offers in templates and campaigns. Personalized, concise messages consistently earn higher read and reply rates."
                     }
                 ]
             },
             "compliance": {
-                "title": "WhatsApp Business Policy Compliance",
+                "title": "Account Safety & Plan Limits",
                 "items": [
                     {
-                        "title": "Message Categories",
-                        "text": "WhatsApp categorizes messages into: Utility (account updates, order confirmations), Authentication (login codes, security alerts), Marketing (promotions, announcements). Each category has specific rules and pricing."
+                        "title": "Built-In Safe Pacing",
+                        "text": "Conecta uses natural typing indicators, smart spacing for scheduled Status posts, and respectful opt-out handling so your automated activity looks natural and stays healthy."
                     },
                     {
-                        "title": "Template Approval Process",
-                        "text": "All message templates must be approved by Meta before use. The approval process typically takes 24-48 hours. Ensure templates follow WhatsApp's content guidelines."
+                        "title": "Multi-Channel Plan Limits",
+                        "text": "Start free with 1 WhatsApp channel and 500 contacts. Upgrade anytime to Professional (3 channels, 5,000 contacts) or Enterprise (unlimited channels & contacts) with Paystack."
                     },
                     {
-                        "title": "Quality Rating",
-                        "text": "WhatsApp monitors your messaging quality through user feedback and engagement metrics. Maintain a high quality rating to avoid restrictions and ensure deliverability."
+                        "title": "When to Use Optional Cloud API",
+                        "text": "For very large cold marketing broadcasts or Meta-verified green-tick business accounts, you can optionally connect your own Official Meta Cloud API credentials in Channels."
                     }
                 ]
             }
         },
         "quickTips": {
             "heading": "Quick Tips for Success",
-            "subtitle": "Essential tips to maximize your WhatsApp marketing results",
+            "subtitle": "Practical habits to get the most out of Conecta every day",
             "tips": [
                 {
-                    "title": "Build Your Audience Organically",
-                    "tip": "Focus on quality over quantity. Engaged subscribers are more valuable than large, unengaged lists."
+                    "title": "Start with QR Linking",
+                    "tip": "Link your number in 30 seconds from Settings → Channels—no complex developer setup required."
                 },
                 {
-                    "title": "Craft Compelling Messages",
-                    "tip": "Keep messages concise, valuable, and action-oriented. Include clear calls-to-action."
+                    "title": "Keep Status Engaging",
+                    "tip": "Ask quick questions or share daily value so contacts naturally reply to your Status updates."
                 },
                 {
-                    "title": "Monitor Performance",
-                    "tip": "Track delivery rates, read rates, and response rates. Use data to optimize your campaigns."
+                    "title": "Use Quick-Reply Templates",
+                    "tip": "Give customers easy one-tap options for pricing, orders, bookings, or support."
                 },
                 {
-                    "title": "Automate Wisely",
-                    "tip": "Automate routine tasks but maintain human touch for complex interactions."
+                    "title": "Track Delivered & Read Rates",
+                    "tip": "Watch your Dashboard analytics to see which campaigns and timing get the best responses."
                 },
                 {
-                    "title": "Stay Compliant",
-                    "tip": "Always follow WhatsApp policies and local regulations. Compliance protects your business."
+                    "title": "Respect Opt-Outs",
+                    "tip": "Message consenting contacts and honor STOP requests right away to keep your number healthy."
                 },
                 {
-                    "title": "Test and Iterate",
-                    "tip": "Continuously test different approaches and optimize based on results."
+                    "title": "Scale with Multiple Channels",
+                    "tip": "Upgrade when ready to separate Sales, Support, and Branch numbers in one dashboard."
                 }
             ]
         },
         "cta": {
-            "heading": "Ready to Start Your WhatsApp Marketing Journey?",
-            "subtitle": "Put this guide into action with Conecta's powerful platform",
+            "heading": "Ready to Automate Your WhatsApp Growth?",
+            "subtitle": "Sign up free, scan a QR code, and launch your first campaign or Status schedule today.",
             "button": "Start Free Trial"
         }
     },
