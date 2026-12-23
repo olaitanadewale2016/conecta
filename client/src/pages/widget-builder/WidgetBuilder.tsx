@@ -249,13 +249,13 @@ export default function WidgetBuilder() {
   };
 
   return (
-    <div className="flex-1 dots-bg min-h-screen">
+    <div className="flex-1 dots-bg min-h-screen min-w-0 max-w-full overflow-x-hidden">
       <Header title={t("widget.title")} subtitle={t("widget.subtitle")} />
 
-      <main className="p-6 space-y-6">
-        <div className="grid gap-6 lg:grid-cols-2">
+      <main className="p-4 sm:p-6 space-y-6 min-w-0 max-w-full overflow-x-hidden">
+        <div className="grid gap-6 lg:grid-cols-2 min-w-0">
           {/* Customization Panel */}
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0">
             <WidgetConfigPanel
               config={config}
               updateConfig={updateConfig}

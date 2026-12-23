@@ -292,15 +292,15 @@ export default function Automations() {
 
   if (isLoading) {
     return (
-      <div className="p-6 space-y-6">
-        <div className="flex items-center justify-between">
+      <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="h-7 w-48 bg-gray-200 rounded animate-pulse mb-2" />
-            <div className="h-4 w-72 bg-gray-100 rounded animate-pulse" />
+            <div className="h-4 w-72 max-w-full bg-gray-100 rounded animate-pulse" />
           </div>
           <div className="h-10 w-36 bg-gray-200 rounded-lg animate-pulse" />
         </div>
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {[1, 2, 3].map((i) => (
             <div key={i} className="bg-white border border-gray-200 rounded-lg p-4 animate-pulse">
               <div className="h-4 w-20 bg-gray-100 rounded mb-2" />
@@ -327,13 +327,13 @@ export default function Automations() {
   }
 
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+    <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 min-w-0 max-w-full overflow-x-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold text-gray-900">Automation Flows</h1>
           <p className="text-sm text-gray-500 mt-0.5">Create and manage conversation flows with drag-and-drop visual builder</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {automations.length === 0 && (
             <Button
               variant="outline"
@@ -368,7 +368,7 @@ export default function Automations() {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="bg-white border border-gray-200 rounded-lg p-4 flex items-center gap-3">
           <div className="h-9 w-9 rounded-lg bg-blue-50 flex items-center justify-center">
             <Layers className="h-4 w-4 text-blue-600" />

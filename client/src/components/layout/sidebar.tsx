@@ -461,6 +461,11 @@ useEffect(() => {
         enabled: isSuper,
     });
 
+    const [logoError, setLogoError] = useState(false);
+    useEffect(() => {
+        setLogoError(false);
+    }, [brandSettings?.logo]);
+
     const {
         isOpen,
         toggle,
@@ -706,25 +711,33 @@ useEffect(() => {
                 )}
             >
                 <div className="flex flex-col h-full">
-                    <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+                    <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
                         <Link
                             href="/dashboard"
-                            className="flex items-center flex-col space-x-2 sm:space-x-3"
+                            className="flex items-center gap-2.5 min-w-0"
                         >
-                            {brandSettings?.logo ? (
+                            {brandSettings?.logo && !logoError ? (
                                 <img
-                                    src={brandSettings?.logo}
-                                    alt="Logo"
-                                    className=" h-10 object-contain"
+                                    src={brandSettings.logo}
+                                    alt={brandSettings?.title || "Conecta"}
+                                    onError={() => setLogoError(true)}
+                                    className="h-9 w-auto max-w-[36px] object-contain shrink-0 rounded-lg"
                                 />
                             ) : (
-                                <div className="bg-primary text-primary-foreground rounded-full p-3">
-                                    <MessageSquare className="h-8 w-8" />
+                                <div className="bg-primary text-primary-foreground rounded-xl p-2 shrink-0">
+                                    <MessageSquare className="h-5 w-5" />
                                 </div>
                             )}
-                            <span className=" text-[10px] sm:text-xs pl-8">
-                                {brandSettings?.tagline}
-                            </span>
+                            <div className="min-w-0">
+                                <span className="block text-base font-bold leading-tight text-gray-900 truncate">
+                                    {brandSettings?.title || "Conecta"}
+                                </span>
+                                {brandSettings?.tagline && (
+                                    <span className="block text-[10px] text-gray-500 leading-tight truncate">
+                                        {brandSettings.tagline}
+                                    </span>
+                                )}
+                            </div>
                         </Link>
                         <button
                             onClick={toggle}

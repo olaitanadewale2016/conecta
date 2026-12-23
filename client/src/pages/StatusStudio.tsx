@@ -493,7 +493,7 @@ export default function StatusStudio() {
         subtitle="Auto-post bilingual Bible verses (English & Yoruba), custom AI updates, or scheduled manual statuses"
       />
 
-      <main className="px-4 sm:px-6 lg:px-8 py-6 max-w-7xl mx-auto space-y-6">
+      <main className="px-3 sm:px-6 lg:px-8 py-4 sm:py-6 max-w-7xl mx-auto space-y-5 sm:space-y-6 min-w-0 overflow-x-hidden">
         {/* Status & Safety Summary Bar */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card>

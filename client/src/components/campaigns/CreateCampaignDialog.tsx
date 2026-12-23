@@ -250,7 +250,7 @@ const totalContacts = filteredContacts.length;
         onOpenChange(newOpen);
       }}
     >
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[95vw] sm:w-full max-w-4xl max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("campaigns.dialogTitle")}</DialogTitle>
           <DialogDescription>
@@ -259,19 +259,20 @@ const totalContacts = filteredContacts.length;
         </DialogHeader>
 
    {/* Messaging Limit Banner */}
-{activeChannel && (
+{activeChannel &&
+  !String(activeChannel.phoneNumberId || "").startsWith("baileys_") &&
+  activeChannel.messagingLimitInfo?.tier &&
+  activeChannel.messagingLimitInfo.tier !== "UNKNOWN" && (
   <div className="border rounded-md p-3 bg-amber-50 border-amber-200 space-y-1">
     <div className="flex items-center gap-2">
       <span className="text-amber-600">📊</span>
       <p className="text-sm font-medium text-amber-800">Messaging Limit</p>
     </div>
     <p className="text-xs text-amber-700">
-      Tier: <strong>{activeChannel.messagingLimitInfo?.tier ?? "UNKNOWN"}</strong>
+      Tier: <strong>{activeChannel.messagingLimitInfo?.tier}</strong>
       &nbsp;|&nbsp;
-      Daily Limit: <strong>{activeChannel.messagingLimitInfo?.label ?? "Unconfirmed"}</strong>
+      Daily Limit: <strong>{activeChannel.messagingLimitInfo?.label ?? "Standard"}</strong>
     </p>
-
-    
   </div>
 )}
     
