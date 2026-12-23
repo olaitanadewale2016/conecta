@@ -64,6 +64,7 @@ import { registerClientApiRoutes } from "./client-api.routes";
 import { registerRestApiV1Routes } from "./rest-api-v1.routes";
 import { registerAppUpdateRoutes } from "./app-update.routes";
 import { registerStatusRoutes } from "./status.routes";
+import { registerCareersRoutes } from "./careers.routes";
 
 export async function registerRoutes(app: Express, existingServer?: Server): Promise<Server> {
   // Auth routes (no authentication required)
@@ -91,6 +92,7 @@ app.use(
   registerSMTPRoutes(app);
   registerStorageSettingsRoutes(app);
   registerAISettingsRoutes(app);
+  registerCareersRoutes(app);
   registerChannelRoutes(app);
   registerDashboardRoutes(app);
   registerAnalyticsRoutes(app); // Legacy - kept for compatibility

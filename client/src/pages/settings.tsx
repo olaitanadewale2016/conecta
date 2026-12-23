@@ -35,9 +35,11 @@ import {
   Key,
   Palette,
   Store,
-  Radio
+  Radio,
+  Briefcase
 } from "lucide-react";
 import StatusGatewaySettings from "@/components/settings/StatusGatewaySettings";
+import { CareersManagement } from "@/components/settings/CareersManagement";
 import { ChannelSettings } from "@/components/settings/ChannelSettings";
 import { WebhookSettings } from "@/components/settings/WebhookSettings";
 import { ApiKeySettings } from "@/components/settings/ApiKeySettings";
@@ -197,6 +199,10 @@ export default function Settings() {
                     <BotIcon className="w-4 h-4 shrink-0" />
                     <span>AI Settings</span>
                   </TabsTrigger>
+                  <TabsTrigger value="careers" className={tabTriggerClass}>
+                    <Briefcase className="w-4 h-4 shrink-0" />
+                    <span>Careers</span>
+                  </TabsTrigger>
                 </>
               )}
 
@@ -280,6 +286,9 @@ export default function Settings() {
               </TabsContent>
               <TabsContent value="ai_setting">
                 <AISettings />
+              </TabsContent>
+              <TabsContent value="careers">
+                <CareersManagement />
               </TabsContent>
             </>
           )}

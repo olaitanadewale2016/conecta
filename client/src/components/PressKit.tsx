@@ -81,38 +81,36 @@ const PressKit = () => {
   ];
 
   const companyInfo = {
-    founded: "2023",
-    headquarters: "San Francisco, CA",
-    employees: "50+",
-    customers: "10,000+",
-    funding: "Series A",
-    valuation: "$50M",
+    founded: "2025",
+    headquarters: "Lagos, Nigeria",
+    employees: "15+",
+    customers: "1,000+",
+    funding: "Bootstrapped",
+    valuation: "Private",
   };
 
   const keyStats = [
-    { label: "Messages Sent Monthly", value: "50M+", icon: MessageCircle },
-    { label: "Active Users", value: "10,000+", icon: Users },
-    { label: "Revenue Growth (YoY)", value: "300%", icon: TrendingUp },
-    { label: "Countries Served", value: "150+", icon: MessageCircle },
+    { label: "WhatsApp Messages Automated", value: "1M+", icon: MessageCircle },
+    { label: "Active Businesses", value: "1,000+", icon: Users },
+    { label: "Average Reply Speed", value: "<10s", icon: TrendingUp },
+    { label: "Built-In AI Status", value: "24/7", icon: MessageCircle },
   ];
 
   const executiveTeam = [
     {
-      name: "Sarah Johnson",
-      role: "CEO & Co-Founder",
-      bio: "Former WhatsApp Business API engineer with 10+ years in messaging platforms. Previously led product at Meta.",
-      image:
-        "https://images.pexels.com/photos/774909/pexels-photo-774909.jpeg?auto=compress&cs=tinysrgb&w=300&h=300&fit=crop",
+      name: "Tunde Adeyemi",
+      role: "Founder & CEO",
+      bio: "Leading product vision and WhatsApp automation growth for businesses and communities across Nigeria.",
+      image: "/images/testimonials/pastor-tunde.jpg",
     },
     {
-      name: "Michael Chen",
-      role: "CTO & Co-Founder",
-      bio: "Ex-Meta engineer specializing in scalable messaging infrastructure. PhD in Computer Science from Stanford.",
-      image:
-        "https://images.pexels.com/photos/1222271/pexels-photo-1222271.jpeg?auto=compress&cs=tinysrgb&w=300&h=300&fit=crop",
+      name: "Segun Balogun",
+      role: "Head of Engineering",
+      bio: "Architecting Conecta's real-time WhatsApp messaging, AI assistant, and Paystack billing infrastructure.",
+      image: "/images/testimonials/segun-balogun.jpg",
     },
     {
-      name: "Emily Rodriguez",
+      name: "Adaeze Okoro",
       role: "Head of Product",
       bio: "Product strategist with expertise in SaaS platforms. Former product lead at Salesforce and HubSpot.",
       image:

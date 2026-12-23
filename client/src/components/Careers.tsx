@@ -15,7 +15,7 @@
  * ============================================================
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useTranslation } from "@/lib/i18n";
 import {
   Briefcase,
@@ -55,99 +55,91 @@ const Careers = () => {
     title: string;
     description: string;
   }>;
-  const jobs = [
+  const [jobs, setJobs] = useState<Array<{
+    id: number;
+    title: string;
+    department: string;
+    location: string;
+    type: string;
+    experience: string;
+    description: string;
+    requirements: string[];
+    posted: string;
+  }>>([
     {
       id: 1,
-      title: "Senior Full Stack Engineer",
-      department: "engineering",
-      location: "San Francisco, CA / Remote",
+      title: "Customer Success & Onboarding Specialist",
+      department: "support",
+      location: "Lagos, Nigeria / Remote",
       type: "Full-time",
-      experience: "5+ years",
+      experience: "1–3 years",
       description:
-        "Join our engineering team to build scalable WhatsApp marketing solutions.",
-      requirements: ["React/TypeScript", "Node.js", "PostgreSQL", "AWS/GCP"],
-      posted: "2 days ago",
+        "Help Nigerian businesses, creators, and teams connect WhatsApp, set up automated Status schedules, and succeed with Conecta.",
+      requirements: ["Customer Support", "WhatsApp Business Tools", "Clear Communication", "Problem Solving"],
+      posted: "Open",
     },
     {
       id: 2,
-      title: "Product Manager",
-      department: "product",
-      location: "San Francisco, CA",
-      type: "Full-time",
-      experience: "3+ years",
-      description:
-        "Lead product strategy and roadmap for our WhatsApp marketing platform.",
-      requirements: [
-        "Product Management",
-        "SaaS Experience",
-        "Analytics",
-        "User Research",
-      ],
-      posted: "1 week ago",
-    },
-    {
-      id: 3,
-      title: "Growth Marketing Manager",
+      title: "Growth & Partnerships Associate",
       department: "marketing",
-      location: "Remote",
-      type: "Full-time",
-      experience: "4+ years",
-      description:
-        "Drive user acquisition and growth through data-driven marketing strategies.",
-      requirements: [
-        "Growth Marketing",
-        "Analytics",
-        "A/B Testing",
-        "SaaS Marketing",
-      ],
-      posted: "3 days ago",
-    },
-    {
-      id: 4,
-      title: "Customer Success Manager",
-      department: "support",
-      location: "San Francisco, CA / Remote",
+      location: "Lagos, Nigeria / Hybrid",
       type: "Full-time",
       experience: "2+ years",
       description:
-        "Help customers succeed with our WhatsApp marketing platform.",
-      requirements: [
-        "Customer Success",
-        "SaaS Experience",
-        "Communication",
-        "Problem Solving",
-      ],
-      posted: "5 days ago",
+        "Grow Conecta adoption across SMEs, e-commerce vendors, schools, and clinics in Nigeria through campaigns and partnerships.",
+      requirements: ["Digital Marketing", "Social & Content Growth", "Lead Generation", "Analytics"],
+      posted: "Open",
     },
     {
-      id: 5,
-      title: "Sales Development Representative",
-      department: "sales",
-      location: "Remote",
-      type: "Full-time",
-      experience: "1+ years",
-      description: "Generate and qualify leads for our enterprise sales team.",
-      requirements: [
-        "Sales Experience",
-        "Lead Generation",
-        "CRM Tools",
-        "Communication",
-      ],
-      posted: "1 week ago",
-    },
-    {
-      id: 6,
-      title: "DevOps Engineer",
+      id: 3,
+      title: "Full Stack TypeScript Developer",
       department: "engineering",
-      location: "San Francisco, CA / Remote",
+      location: "Remote (Nigeria)",
       type: "Full-time",
-      experience: "4+ years",
+      experience: "2–4 years",
       description:
-        "Build and maintain our cloud infrastructure and deployment pipelines.",
-      requirements: ["AWS/GCP", "Kubernetes", "CI/CD", "Monitoring"],
-      posted: "4 days ago",
+        "Build reliable messaging workflows, AI automation features, Paystack billing integrations, and responsive UI across React, Node.js, and PostgreSQL.",
+      requirements: ["React / TypeScript", "Node.js / Express", "PostgreSQL", "API Integrations"],
+      posted: "Open",
     },
-  ];
+    {
+      id: 4,
+      title: "Sales & Account Executive",
+      department: "sales",
+      location: "Lagos / Abuja / Remote",
+      type: "Full-time",
+      experience: "1–3 years",
+      description:
+        "Onboard high-growth businesses onto Conecta's multi-channel Professional and Enterprise plans and manage client relationships.",
+      requirements: ["B2B SaaS Sales", "Pipeline Management", "Client Demos", "Negotiation"],
+      posted: "Open",
+    },
+  ]);
+
+  useEffect(() => {
+    fetch("/api/careers/roles")
+      .then((res) => res.json())
+      .then((json) => {
+        if (json?.success && Array.isArray(json.data)) {
+          setJobs(
+            json.data.map((r: any) => ({
+              id: r.id,
+              title: r.title,
+              department: r.department || "general",
+              location: r.location || "Lagos, Nigeria / Remote",
+              type: r.type || "Full-time",
+              experience: r.experience || "1–3 years",
+              description: r.description,
+              requirements: Array.isArray(r.requirements) ? r.requirements : [],
+              posted: "Open",
+            }))
+          );
+        }
+      })
+      .catch(() => {
+        // Keep default roles if API is temporarily unreachable
+      });
+  }, []);
 
   // Icon mapping for benefits
   const benefitIcons = [Heart, Zap, TrendingUp, Users, Globe, Briefcase];
