@@ -49,7 +49,8 @@ import {
   Package,
   Plug,
   ChevronDown,
-  Wallet
+  Wallet,
+  Target
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ChannelSwitcher } from "@/components/channel-switcher";
@@ -143,6 +144,15 @@ function getNavItems(role: string): NavItem[] {
                 color: "text-emerald-600",
                 alwaysVisible: true,
                 allowedRoles: ["superadmin", "admin", "user"],
+            },
+            {
+                href: "/lead-agent",
+                icon: Target,
+                labelKey: "navigation.leadAgent",
+                badge: "PRO",
+                color: "text-violet-600",
+                alwaysVisible: true,
+                allowedRoles: ["superadmin", "admin"],
             },
 
             {
@@ -274,6 +284,15 @@ function getNavItems(role: string): NavItem[] {
                 allowedRoles: ["team"],
             },
             {
+                href: "/lead-agent",
+                icon: Target,
+                labelKey: "navigation.leadAgent",
+                badge: "PRO",
+                color: "text-violet-600",
+                alwaysVisible: true,
+                allowedRoles: ["team"],
+            },
+            {
                 href: "/analytics",
                 icon: BarChart3,
                 labelKey: "navigation.analytics",
@@ -363,6 +382,13 @@ const sidebarItemsCategories = [
         path: "/contacts-management",
         badge: "",
         color: "text-yellow-600",
+    },
+    {
+        name: "navigation.leadAgent",
+        icon: Target,
+        path: "/lead-agent",
+        badge: "PRO",
+        color: "text-violet-600",
     },
     {
         name: "navigation.analytics",
@@ -759,7 +785,7 @@ useEffect(() => {
                         {isSuper
                             ? sidebarItemsCategories.map((item) =>
                                 renderLink(
-                                    t(item.name),
+                                    item.name === "navigation.leadAgent" ? "AI Lead Agent" : t(item.name),
                                     item.icon,
                                     item.path,
                                     item.badge,
@@ -770,7 +796,11 @@ useEffect(() => {
                                 .filter(canView)
                                 .map((item) =>
                                     renderLink(
-                                        item.labelKey === "navigation.statusStudio" ? "Status Studio" : t(item.labelKey),
+                                        item.labelKey === "navigation.statusStudio"
+                                            ? "Status Studio"
+                                            : item.labelKey === "navigation.leadAgent"
+                                            ? "AI Lead Agent"
+                                            : t(item.labelKey),
                                         item.icon,
                                         item.href,
                                         item.badge,

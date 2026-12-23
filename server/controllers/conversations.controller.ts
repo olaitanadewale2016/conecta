@@ -68,7 +68,7 @@ export async function getConversations(req: Request, res: Response) {
       .select({
         conversation: conversations,
         contact: contacts,
-        assignedToName: sql`${users.firstName} || ' ' || ${users.lastName}`.as("assignedBy"),
+        assignedToName: sql`NULLIF(TRIM(COALESCE(${users.firstName}, '') || ' ' || COALESCE(${users.lastName}, '')), '')`.as("assignedBy"),
       })
       .from(conversations)
       .leftJoin(contacts, eq(conversations.contactId, contacts.id))
@@ -122,7 +122,7 @@ export async function fetchConversationList(channelId: string) {
     .select({
       conversation: conversations,
       contact: contacts,
-      assignedToName: sql`${users.firstName} || ' ' || ${users.lastName}`.as(
+      assignedToName: sql`NULLIF(TRIM(COALESCE(${users.firstName}, '') || ' ' || COALESCE(${users.lastName}, '')), '')`.as(
         "assignedBy"
       ),
     })
@@ -212,7 +212,7 @@ export const updateConversation = asyncHandler(async (req: Request, res: Respons
     const validatedConversation = insertConversationAssignmentSchema.parse({
       conversationId: id,
       userId: req.body.assignedTo,
-      assignedBy: req.user?.id,
+      assignedBy: (req as any).session?.user?.id || req.user?.id,
       assignedAt: req.body.assignedAt ? new Date(req.body.assignedAt) : new Date(),
       status: req.body.status,
     });

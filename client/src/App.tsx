@@ -106,6 +106,8 @@ import PaymentSuccessPage from "./pages/PaymentSuccessPage";
 import StoresPage from "./pages/ecommerce/StoresPage";
 import AbandonedCarts from "./pages/ecommerce/AbandonedCarts";
 import CodOrdersPage from "@/pages/ecommerce/CodOrders";
+import LeadAgent from "@/pages/LeadAgent";
+import BookCall from "@/pages/BookCall";
 
 
 
@@ -167,7 +169,8 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
   "/app-update": "",
   "/ecommerce/stores": "",
   "/ecommerce/abandoned-carts": "",
-  "/ecommerce/cod-orders" : ""
+  "/ecommerce/cod-orders" : "",
+  "/lead-agent": ""
 };
 
 // Route patterns (regex) that correspond to dynamic routes. Keep keys aligned
@@ -456,6 +459,9 @@ function ProtectedRoutes() {
           <Route path="/leads">
             <PermissionRoute component={LeadManagement} />
           </Route>
+          <Route path="/lead-agent">
+            <PermissionRoute component={LeadAgent} />
+          </Route>
           <Route path="/bulk-import">
             <PermissionRoute component={BulkImport} />
           </Route>
@@ -614,6 +620,7 @@ function Router() {
       <SignupPopupHandler />
       <Switch>
         <Route path="/widget-chat" component={WidgetChat} />
+        <Route path="/book/:slug" component={BookCall} />
         <Route path="/demo">
           <>
             <DemoPage />
