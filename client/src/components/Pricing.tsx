@@ -289,6 +289,15 @@ const Pricing = () => {
                         {t("Landing.pricingSec.pricing.automation")}
                       </div>
                     )}
+                    {plan.permissions.leadRequestsPerMonth !== undefined && (
+                      <div className="text-gray-600 text-sm">
+                        {String(plan.permissions.leadRequestsPerMonth).toLowerCase() === "unlimited"
+                          ? "Unlimited AI Lead Agent searches/mo"
+                          : Number(plan.permissions.leadRequestsPerMonth) > 0
+                          ? `${plan.permissions.leadRequestsPerMonth} AI Lead Agent searches/mo`
+                          : "AI Lead Agent: Not included"}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

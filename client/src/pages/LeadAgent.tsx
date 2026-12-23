@@ -110,6 +110,7 @@ export default function LeadAgent() {
   });
 
   const entitlement = profileResp?.entitlement;
+  const leadQuota = profileResp?.leadQuota;
   const enrichment = profileResp?.enrichment;
   const profile = profileResp?.data;
   const leads: any[] = leadsResp?.data || [];
@@ -195,6 +196,7 @@ export default function LeadAgent() {
       });
       setDiscoverQuery("");
       queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/profile"] });
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -631,6 +633,22 @@ export default function LeadAgent() {
                         .filter(Boolean)
                         .join(" + ")}
                     </Badge>
+                    {leadQuota && (
+                      <Badge
+                        variant={
+                          leadQuota.isUnlimited
+                            ? "default"
+                            : leadQuota.remaining > 0
+                            ? "secondary"
+                            : "destructive"
+                        }
+                        className="text-[10px]"
+                      >
+                        {leadQuota.isUnlimited
+                          ? `Unlimited searches/mo (${leadQuota.planName})`
+                          : `${leadQuota.usedThisMonth}/${leadQuota.limit} searches used this month (${leadQuota.remaining} left)`}
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -716,7 +734,10 @@ export default function LeadAgent() {
                     onChange={(e) => setDiscoverLocation(e.target.value)}
                   />
                   <Button
-                    disabled={discoverMutation.isPending}
+                    disabled={
+                      discoverMutation.isPending ||
+                      (leadQuota && !leadQuota.allowed)
+                    }
                     onClick={() => discoverMutation.mutate()}
                     className="gap-1.5"
                   >
@@ -727,6 +748,15 @@ export default function LeadAgent() {
                     )}
                     Find Leads
                   </Button>
+                  {leadQuota && !leadQuota.isUnlimited && !leadQuota.allowed && (
+                    <Button
+                      variant="default"
+                      onClick={() => setLocation("/settings?tab=billing")}
+                      className="bg-amber-600 hover:bg-amber-700 text-xs"
+                    >
+                      Upgrade to Enterprise
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setShowAddLead(true)} className="gap-1.5">
                     <Plus className="w-4 h-4" /> Add Lead
                   </Button>

@@ -22,6 +22,7 @@ export interface PlanPermissions {
   campaign?: string;
   apiRequestsPerMonth?: string;
   apiRateLimitPerMinute?: string;
+  leadRequestsPerMonth?: string;
 }
 export interface Feature {
   name: string;

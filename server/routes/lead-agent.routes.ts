@@ -1,7 +1,11 @@
 import type { Express, Request, Response } from "express";
 import { pool } from "../db";
 import { requireAuth } from "../middlewares/auth.middleware";
-import { getUserActivePlan } from "../services/plan-limits.service";
+import {
+  checkUserLeadAgentQuota,
+  getUserActivePlan,
+  recordLeadAgentRequest,
+} from "../services/plan-limits.service";
 import { generateAICompletion, getActiveAISettingsForChannel } from "../services/ai.service";
 import { scrapeUrl } from "../services/training.service";
 import { storage } from "../storage";
@@ -39,6 +43,13 @@ async function isPaidUser(user: { id: string; role: string; createdBy?: string |
   const ownerId = getOwnerId(user);
   const plan = await getUserActivePlan(ownerId);
   const name = String(plan?.name || "Free").trim();
+  const leadPerm = String(plan?.permissions?.leadRequestsPerMonth ?? "").trim().toLowerCase();
+  if (leadPerm === "0") {
+    return { allowed: false, planName: name };
+  }
+  if (leadPerm === "unlimited" || Number(leadPerm) > 0) {
+    return { allowed: true, planName: name };
+  }
   const allowed = name.toLowerCase() !== "free";
   return { allowed, planName: name };
 }
@@ -160,10 +171,12 @@ export function registerLeadAgentRoutes(app: Express) {
       if (!user) return res.status(401).json({ error: "Authentication required" });
       const entitlement = await isPaidUser(user);
       const ownerId = getOwnerId(user);
+      const leadQuota = await checkUserLeadAgentQuota(ownerId, user.role);
       const profile = await getOrCreateProfile(ownerId, user.firstName || "conecta-user");
       return res.json({
         success: true,
         entitlement,
+        leadQuota,
         enrichment: getEnrichmentStatus(),
         data: {
           ...profile,
@@ -265,6 +278,18 @@ export function registerLeadAgentRoutes(app: Express) {
       }
 
       const ownerId = getOwnerId(user);
+      const quota = await checkUserLeadAgentQuota(ownerId, user.role);
+      if (!quota.allowed) {
+        return res.status(403).json({
+          success: false,
+          upgradeRequired: true,
+          quotaExceeded: true,
+          leadQuota: quota,
+          error:
+            quota.message ||
+            "Monthly AI Lead Generation limit reached. Upgrade to Enterprise for unlimited searches.",
+        });
+      }
       const profile = await getOrCreateProfile(ownerId, user.firstName || "business");
       const websiteUrl = String(req.body?.websiteUrl ?? profile.website_url ?? "").trim();
       const instructions = String(req.body?.instructions ?? profile.instructions ?? "").trim();
@@ -355,6 +380,18 @@ export function registerLeadAgentRoutes(app: Express) {
       }
 
       const ownerId = getOwnerId(user);
+      const quota = await checkUserLeadAgentQuota(ownerId, user.role);
+      if (!quota.allowed) {
+        return res.status(403).json({
+          success: false,
+          upgradeRequired: true,
+          quotaExceeded: true,
+          leadQuota: quota,
+          error:
+            quota.message ||
+            "Monthly AI Lead Generation limit reached. Upgrade to Enterprise for unlimited searches.",
+        });
+      }
       const profile = await getOrCreateProfile(ownerId, user.firstName || "business");
       const query = String(req.body?.query || "").trim();
       const location = String(req.body?.location || "Lagos, Nigeria").trim();
@@ -468,7 +505,12 @@ export function registerLeadAgentRoutes(app: Express) {
         inserted.push(r.rows[0]);
       }
 
-      return res.json({ success: true, mode, sourcesUsed, data: inserted });
+      if (discovered.length > 0) {
+        await recordLeadAgentRequest(ownerId, query, location, inserted.length);
+      }
+      const updatedQuota = await checkUserLeadAgentQuota(ownerId, user.role);
+
+      return res.json({ success: true, mode, sourcesUsed, leadQuota: updatedQuota, data: inserted });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Lead discovery failed" });
     }

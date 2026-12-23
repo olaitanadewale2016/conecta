@@ -178,6 +178,7 @@ export default function Plans() {
       contacts: "",
       automation: "",
       campaign: "",
+      leadRequestsPerMonth: "",
     },
     features: [],
   });
@@ -420,6 +421,7 @@ export default function Plans() {
         campaign: "",
         apiRequestsPerMonth: "",
         apiRateLimitPerMinute: "",
+        leadRequestsPerMonth: "",
         ...(plan.permissions || {}),
       },
       features: (plan.features || []).map((f: any) => {
@@ -451,7 +453,7 @@ export default function Plans() {
       monthlyPrice: "0",
       annualPrice: "0",
       multiCurrencyPrices: {},
-      permissions: { channel: "", contacts: "", automation: "", campaign: "", apiRequestsPerMonth: "", apiRateLimitPerMinute: "" },
+      permissions: { channel: "", contacts: "", automation: "", campaign: "", apiRequestsPerMonth: "", apiRateLimitPerMinute: "", leadRequestsPerMonth: "" },
       features: [],
     });
     setEditingPlan(null);
@@ -1059,6 +1061,26 @@ export default function Plans() {
                         className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                       />
                     </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        AI Lead Searches / Month
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.permissions.leadRequestsPerMonth || ""}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            permissions: {
+                              ...formData.permissions,
+                              leadRequestsPerMonth: e.target.value,
+                            },
+                          })
+                        }
+                        placeholder="0, 5, or unlimited"
+                        className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      />
+                    </div>
                   </div>
 
                   {/* Popular Toggle */}
@@ -1302,6 +1324,7 @@ export default function Plans() {
                                       campaign: t("plans.form.permissions.campaign"),
                                       apiRequestsPerMonth: t("plans.form.permissions.apiRequestsPerMonth"),
                                       apiRateLimitPerMinute: t("plans.form.permissions.apiRateLimitPerMinute"),
+                                      leadRequestsPerMonth: "AI Lead Searches/month",
                                     };
                                     return (
                                       <div
