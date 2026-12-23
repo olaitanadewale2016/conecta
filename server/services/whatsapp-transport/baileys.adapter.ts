@@ -986,6 +986,87 @@ export function getBaileysLiveState(sessionId: string): SessionConnectionResult 
   };
 }
 
+/**
+ * Verifies whether a list of phone numbers are registered on WhatsApp
+ * using the live session's `sock.onWhatsApp()` + persistent JID cache.
+ */
+export async function checkBaileysWhatsAppNumbers(
+  sessionId: string,
+  phones: string[]
+): Promise<{
+  connected: boolean;
+  results: Record<string, { exists: boolean; normalizedPhone: string }>;
+}> {
+  const entry = activeSockets.get(sessionId);
+  if (!entry || entry.status !== "connected" || typeof entry.sock?.onWhatsApp !== "function") {
+    return { connected: false, results: {} };
+  }
+
+  const results: Record<string, { exists: boolean; normalizedPhone: string }> = {};
+  const toCheck: Array<{ raw: string; digits: string }> = [];
+
+  for (const raw of phones) {
+    let digits = String(raw || "").replace(/\D/g, "");
+    if (/^2340[789][01]\d{8}$/.test(digits)) {
+      digits = `234${digits.slice(4)}`;
+    } else if (digits.length === 11 && /^0[789][01]\d{8}$/.test(digits)) {
+      digits = `234${digits.slice(1)}`;
+    }
+    if (digits.length < 10) {
+      results[raw] = { exists: false, normalizedPhone: digits };
+      continue;
+    }
+
+    const cached = getCachedJidExists(sessionId, digits);
+    if (cached !== null) {
+      results[raw] = { exists: cached, normalizedPhone: digits };
+    } else {
+      toCheck.push({ raw, digits });
+    }
+  }
+
+  // Batch check uncached numbers safely (10 at a time)
+  for (let i = 0; i < toCheck.length; i += 10) {
+    const batch = toCheck.slice(i, i + 10);
+    const uniqueDigits = Array.from(new Set(batch.map((b) => b.digits)));
+    try {
+      const checked = await entry.sock.onWhatsApp(...uniqueDigits);
+      const existsMap = new Map<string, boolean>();
+      if (Array.isArray(checked)) {
+        for (const row of checked) {
+          const jidDigits = String(row?.jid || "").replace(/@.+$/, "").split(":")[0].replace(/\D/g, "");
+          if (jidDigits) {
+            existsMap.set(jidDigits, Boolean(row?.exists));
+            existsMap.set(jidDigits.slice(-10), Boolean(row?.exists));
+          }
+        }
+      }
+      for (const item of batch) {
+        const found =
+          existsMap.get(item.digits) ??
+          existsMap.get(item.digits.slice(-10)) ??
+          false;
+        setCachedJidExists(sessionId, item.digits, found);
+        results[item.raw] = { exists: found, normalizedPhone: item.digits };
+      }
+    } catch {
+      // Fall back to individual checks if batch query errors
+      for (const item of batch) {
+        try {
+          const single = await entry.sock.onWhatsApp(item.digits);
+          const found = Array.isArray(single) && single.some((r: any) => r?.exists);
+          setCachedJidExists(sessionId, item.digits, found);
+          results[item.raw] = { exists: found, normalizedPhone: item.digits };
+        } catch {
+          // Unable to verify right now — omit rather than falsely marking absent
+        }
+      }
+    }
+  }
+
+  return { connected: true, results };
+}
+
 async function resolveOutboundTargetJid(
   entry: ActiveSocket,
   rawTo: string,

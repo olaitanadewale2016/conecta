@@ -1056,13 +1056,32 @@ function parseLinkedInSnippetTitle(title: string, desc: string): { contact_name:
   return { contact_name, role_title, company_name };
 }
 
+function normalizeLeadNameKey(name: string): string {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/\b(ltd|limited|llc|inc|plc|corp|group|nigeria|company)\b/g, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+}
+
 // ─── High-Level Explee-Style Decision-Maker Discovery Pipeline ──────────────
 export async function discoverEnrichedLeads(params: {
   query: string;
   location: string;
   targetRoles: string;
   icpSummary: Record<string, any>;
+  excludeCompanies?: string[];
+  excludeDomains?: string[];
+  excludePhones?: string[];
 }): Promise<{ leads: EnrichedLeadCandidate[]; mode: string; sourcesUsed: string[] }> {
+  const excludedNames = new Set((params.excludeCompanies || []).map(normalizeLeadNameKey).filter(Boolean));
+  const excludedDomains = new Set((params.excludeDomains || []).map((d) => d.toLowerCase().trim()).filter(Boolean));
+  const excludedPhones = new Set(
+    (params.excludePhones || [])
+      .map((p) => String(p || "").replace(/\D/g, "").slice(-10))
+      .filter((p) => p.length >= 8)
+  );
+  const excludePromptNames = (params.excludeCompanies || []).slice(0, 60).join(", ");
   const status = getEnrichmentStatus();
   const targetRoles =
     params.targetRoles.trim() ||
@@ -1137,12 +1156,23 @@ export async function discoverEnrichedLeads(params: {
 
   // Merge deep-crawled emails, decision-makers & WhatsApp numbers into Google Maps / OSM leads
   const finalLeads: EnrichedLeadCandidate[] = [];
-  const seenKeys = new Set<string>();
+  const seenKeys = new Set<string>(excludedDomains);
+  const seenNames = new Set<string>(excludedNames);
+  const seenPhones = new Set<string>(excludedPhones);
 
   const pushUniqueLead = (lead: EnrichedLeadCandidate) => {
-    const key = (getDomainFromUrl(lead.website) || lead.company_name.toLowerCase()).trim();
-    if (!key || seenKeys.has(key)) return;
-    seenKeys.add(key);
+    const domain = getDomainFromUrl(lead.website);
+    const nameKey = normalizeLeadNameKey(lead.company_name);
+    const phoneKey = String(lead.phone || "").replace(/\D/g, "").slice(-10);
+
+    if (domain && seenKeys.has(domain)) return;
+    if (nameKey && seenNames.has(nameKey)) return;
+    if (phoneKey.length >= 8 && seenPhones.has(phoneKey)) return;
+    if (!domain && !nameKey) return;
+
+    if (domain) seenKeys.add(domain);
+    if (nameKey) seenNames.add(nameKey);
+    if (phoneKey.length >= 8) seenPhones.add(phoneKey);
     finalLeads.push(lead);
   };
 
@@ -1315,7 +1345,7 @@ export async function discoverEnrichedLeads(params: {
                     role: "user",
                     parts: [
                       {
-                        text: `Search for 8 real, active companies matching "${coreQuery}" in "${location}" whose decision makers include ${targetRoles}. Return ONLY a JSON object with their real official website URLs (never invent URLs):
+                        text: `Search for 8 NEW, real, active companies matching "${coreQuery}" in "${location}" whose decision makers include ${targetRoles}.${excludePromptNames ? ` DO NOT include any of these already-fetched companies: [${excludePromptNames}]. Find completely fresh businesses instead.` : ""} Return ONLY a JSON object with their real official website URLs (never invent URLs):
 {
   "companies": [
     { "company_name": "Exact Company Name", "website": "https://officialsite.com", "contact_name": "Known Founder/CEO/Director if public else empty", "role_title": "Founder / CEO / HR Manager", "industry": "${coreQuery}", "notes": "Brief description" }
@@ -1392,7 +1422,7 @@ export async function discoverEnrichedLeads(params: {
             },
             {
               role: "user",
-              content: `ICP: ${JSON.stringify(params.icpSummary)}\nQuery: ${coreQuery}\nLocation: ${location}\nTarget Decision-Makers: ${targetRoles}`,
+              content: `ICP: ${JSON.stringify(params.icpSummary)}\nQuery: ${coreQuery}\nLocation: ${location}\nTarget Decision-Makers: ${targetRoles}${excludePromptNames ? `\nCRITICAL: Skip all of these already-saved companies and return ONLY brand-new ones: ${excludePromptNames}` : ""}`,
             },
           ],
           { jsonMode: true, timeoutMs: 30_000 }
@@ -1410,7 +1440,8 @@ export async function discoverEnrichedLeads(params: {
       for (const c of discoveredCompanies) {
         if (!c?.company_name || !c?.website) continue;
         const d = getDomainFromUrl(c.website);
-        if (d && !seenKeys.has(d) && !uniqueTargets.has(d)) {
+        const nk = normalizeLeadNameKey(c.company_name);
+        if (d && !seenKeys.has(d) && !seenNames.has(nk) && !uniqueTargets.has(d)) {
           uniqueTargets.set(d, c);
         }
       }

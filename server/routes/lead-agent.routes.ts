@@ -6,10 +6,12 @@ import { generateAICompletion, getActiveAISettingsForChannel } from "../services
 import { scrapeUrl } from "../services/training.service";
 import { storage } from "../storage";
 import { WhatsAppApiService } from "../services/whatsapp-api";
+import { verifyWhatsAppNumbersForChannel } from "../services/whatsapp-transport/transport-dispatcher.service";
 import {
   crawlCompanySiteDeep,
   discoverEnrichedLeads,
   enrichSingleLead,
+  getDomainFromUrl,
   getEnrichmentStatus,
   verifyEmailDomain,
 } from "../services/lead-enrichment.service";
@@ -89,6 +91,8 @@ async function ensureLeadAgentTables() {
       linkedin_url TEXT DEFAULT '',
       source_url TEXT DEFAULT '',
       email_verified BOOLEAN DEFAULT false,
+      whatsapp_status VARCHAR(24) DEFAULT 'unverified',
+      whatsapp_checked_at TIMESTAMP WITH TIME ZONE,
       enrichment_data JSONB DEFAULT '{}'::jsonb,
       created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -98,6 +102,8 @@ async function ensureLeadAgentTables() {
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS linkedin_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT false;
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS whatsapp_status VARCHAR(24) DEFAULT 'unverified';
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS whatsapp_checked_at TIMESTAMP WITH TIME ZONE;
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS enrichment_data JSONB DEFAULT '{}'::jsonb;
 
     CREATE TABLE IF NOT EXISTS call_bookings (
@@ -357,23 +363,85 @@ export function registerLeadAgentRoutes(app: Express) {
       ).trim();
       const icp = profile.icp_summary || {};
 
+      // Load ALL existing leads for this user so we never return duplicates
+      await ensureLeadAgentTables();
+      const existingRows = (
+        await pool.query(
+          `SELECT company_name, website, phone FROM b2b_leads WHERE user_id = $1`,
+          [ownerId]
+        )
+      ).rows;
+      const excludeCompanies = existingRows.map((r) => String(r.company_name || "")).filter(Boolean);
+      const excludeDomains = existingRows.map((r) => getDomainFromUrl(String(r.website || ""))).filter(Boolean);
+      const excludePhones = existingRows.map((r) => String(r.phone || "")).filter(Boolean);
+
+      const normalizeName = (s: string) =>
+        s.toLowerCase().replace(/\b(ltd|limited|llc|inc|plc|corp|group|nigeria|company)\b/g, "").replace(/[^a-z0-9]/g, "");
+      const existingNameSet = new Set(excludeCompanies.map(normalizeName).filter(Boolean));
+      const existingDomainSet = new Set(excludeDomains);
+      const existingPhoneSet = new Set(
+        excludePhones.map((p) => p.replace(/\D/g, "").slice(-10)).filter((p) => p.length >= 8)
+      );
+
       const { leads: discovered, mode, sourcesUsed } = await discoverEnrichedLeads({
         query,
         location,
         targetRoles,
         icpSummary: icp,
+        excludeCompanies,
+        excludeDomains,
+        excludePhones,
       });
+
+      // Auto-verify discovered phone numbers on WhatsApp if user has a connected channel
+      const channel =
+        (await storage.getActiveChannelByUserId(ownerId)) ||
+        (await storage.getChannelsByUserId(ownerId))[0];
+      const candidatePhones = discovered
+        .flatMap((l) => [l.phone, ...(Array.isArray(l.enrichment_data?.allPhonesFound) ? l.enrichment_data.allPhonesFound : [])])
+        .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10));
+      let waCheckMap: Record<string, { exists: boolean; normalizedPhone: string }> = {};
+      if (channel && candidatePhones.length > 0) {
+        try {
+          const vRes = await verifyWhatsAppNumbersForChannel(channel, candidatePhones);
+          if (vRes.connected) waCheckMap = vRes.results;
+        } catch {}
+      }
 
       const inserted: any[] = [];
       for (const l of discovered) {
         if (!l?.company_name) continue;
+        const nKey = normalizeName(l.company_name);
+        const dKey = getDomainFromUrl(l.website || "");
+        let bestPhone = l.phone;
+
+        // If company had multiple phones found, automatically promote the first one on WhatsApp
+        const allPhones: string[] = Array.from(
+          new Set([l.phone, ...(l.enrichment_data?.allPhonesFound || [])].filter(Boolean))
+        );
+        const waMatch = allPhones.find((p) => waCheckMap[p]?.exists === true);
+        if (waMatch) bestPhone = waMatch;
+
+        const pKey = String(bestPhone || "").replace(/\D/g, "").slice(-10);
+        if ((nKey && existingNameSet.has(nKey)) || (dKey && existingDomainSet.has(dKey)) || (pKey.length >= 8 && existingPhoneSet.has(pKey))) {
+          continue;
+        }
+        if (nKey) existingNameSet.add(nKey);
+        if (dKey) existingDomainSet.add(dKey);
+        if (pKey.length >= 8) existingPhoneSet.add(pKey);
+
+        let waStatus = "unverified";
+        if (bestPhone && waCheckMap[bestPhone] !== undefined) {
+          waStatus = waCheckMap[bestPhone].exists ? "verified" : "not_on_whatsapp";
+        }
+
         const r = await pool.query(
           `INSERT INTO b2b_leads (
              user_id, company_name, contact_name, role_title, industry, location,
-             phone, email, email_verified, website, linkedin_url, avatar_url,
-             source_url, score, status, notes, source, enrichment_data
+             phone, email, email_verified, whatsapp_status, whatsapp_checked_at,
+             website, linkedin_url, avatar_url, source_url, score, status, notes, source, enrichment_data
            )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'new',$15,$16,$17::jsonb)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'new',$17,$18,$19::jsonb)
            RETURNING *`,
           [
             ownerId,
@@ -382,14 +450,16 @@ export function registerLeadAgentRoutes(app: Express) {
             l.role_title,
             l.industry,
             l.location || location,
-            l.phone,
+            bestPhone,
             l.email,
             Boolean(l.email_verified),
+            waStatus,
+            waStatus !== "unverified" ? new Date() : null,
             l.website,
             l.linkedin_url,
             l.avatar_url,
             l.source_url,
-            l.score,
+            waStatus === "verified" ? "hot" : l.score,
             l.notes,
             l.source,
             JSON.stringify(l.enrichment_data || {}),
@@ -492,6 +562,7 @@ export function registerLeadAgentRoutes(app: Express) {
         { header: "Industry", key: "industry", width: 18 },
         { header: "Location", key: "location", width: 22 },
         { header: "WhatsApp / Mobile", key: "phone", width: 18 },
+        { header: "On WhatsApp", key: "whatsapp_status", width: 16 },
         { header: "Email", key: "email", width: 28 },
         { header: "Email MX Verified", key: "email_verified", width: 16 },
         { header: "Website", key: "website", width: 30 },
@@ -516,6 +587,7 @@ export function registerLeadAgentRoutes(app: Express) {
             industry: r.industry || "",
             location: r.location || "",
             phone: r.phone || "",
+            whatsapp_status: r.whatsapp_status || "unverified",
             email: r.email || "",
             email_verified: r.email_verified ? "Yes" : "No",
             website: r.website || "",
@@ -561,6 +633,108 @@ export function registerLeadAgentRoutes(app: Express) {
       return res.send(csvBody);
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Export failed" });
+    }
+  });
+
+  // ─── Verify All Lead Phone Numbers on WhatsApp ─────────────────────────
+  app.post("/api/lead-agent/leads/verify-whatsapp", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+
+      const channel =
+        (await storage.getActiveChannelByUserId(ownerId)) ||
+        (await storage.getChannelsByUserId(ownerId))[0];
+      if (!channel) {
+        return res.status(400).json({
+          success: false,
+          error: "No WhatsApp channel connected. Link a WhatsApp number in Settings first.",
+        });
+      }
+
+      const leadIds: number[] = Array.isArray(req.body?.leadIds) ? req.body.leadIds : [];
+      const rows = (
+        leadIds.length > 0
+          ? await pool.query(`SELECT * FROM b2b_leads WHERE user_id = $1 AND id = ANY($2::int[])`, [ownerId, leadIds])
+          : await pool.query(`SELECT * FROM b2b_leads WHERE user_id = $1 ORDER BY created_at DESC LIMIT 300`, [ownerId])
+      ).rows;
+
+      const allPhonesToCheck = Array.from(
+        new Set(
+          rows.flatMap((l) => [
+            l.phone,
+            ...(Array.isArray(l.enrichment_data?.allPhonesFound) ? l.enrichment_data.allPhonesFound : []),
+          ]).filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10))
+        )
+      );
+
+      if (allPhonesToCheck.length === 0) {
+        return res.json({
+          success: true,
+          connected: true,
+          totalChecked: 0,
+          onWhatsApp: 0,
+          notOnWhatsApp: 0,
+          skippedNoPhone: rows.length,
+        });
+      }
+
+      const checkRes = await verifyWhatsAppNumbersForChannel(channel, allPhonesToCheck);
+      if (!checkRes.connected) {
+        return res.status(400).json({
+          success: false,
+          error: "Your WhatsApp session is not actively connected right now. Reconnect in Settings → Channels.",
+        });
+      }
+
+      let onWhatsApp = 0;
+      let notOnWhatsApp = 0;
+      let skippedNoPhone = 0;
+
+      for (const lead of rows) {
+        const candidates: string[] = Array.from(
+          new Set([
+            lead.phone,
+            ...(Array.isArray(lead.enrichment_data?.allPhonesFound) ? lead.enrichment_data.allPhonesFound : []),
+          ].filter(Boolean))
+        );
+        if (candidates.length === 0) {
+          skippedNoPhone++;
+          continue;
+        }
+
+        const firstWhatsApp = candidates.find((p) => checkRes.results[p]?.exists === true);
+        if (firstWhatsApp) {
+          onWhatsApp++;
+          await pool.query(
+            `UPDATE b2b_leads
+             SET phone = $1, whatsapp_status = 'verified', whatsapp_checked_at = NOW(), updated_at = NOW()
+             WHERE id = $2 AND user_id = $3`,
+            [firstWhatsApp, lead.id, ownerId]
+          );
+        } else if (lead.phone && checkRes.results[lead.phone] !== undefined) {
+          notOnWhatsApp++;
+          await pool.query(
+            `UPDATE b2b_leads
+             SET whatsapp_status = 'not_on_whatsapp', whatsapp_checked_at = NOW(), updated_at = NOW()
+             WHERE id = $1 AND user_id = $2`,
+            [lead.id, ownerId]
+          );
+        }
+      }
+
+      return res.json({
+        success: true,
+        connected: true,
+        totalChecked: onWhatsApp + notOnWhatsApp,
+        onWhatsApp,
+        notOnWhatsApp,
+        skippedNoPhone,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Verification failed" });
     }
   });
 
@@ -675,6 +849,10 @@ export function registerLeadAgentRoutes(app: Express) {
       let imported = 0;
       let skipped = 0;
       for (const l of rows) {
+        if (l.whatsapp_status === "not_on_whatsapp") {
+          skipped++;
+          continue;
+        }
         const cleanPhone = String(l.phone || "").replace(/\D/g, "");
         if (cleanPhone.length < 10) {
           skipped++;
@@ -792,13 +970,17 @@ export function registerLeadAgentRoutes(app: Express) {
           : false
         : Boolean(cur.email_verified);
 
+      const nextPhone = String(b.phone ?? cur.phone ?? "").trim();
+      const phoneChanged = b.phone !== undefined && nextPhone !== String(cur.phone || "").trim();
+      const nextWaStatus = phoneChanged ? "unverified" : (cur.whatsapp_status || "unverified");
+
       const updated = await pool.query(
         `UPDATE b2b_leads
          SET company_name = $1, contact_name = $2, role_title = $3, industry = $4,
-             location = $5, phone = $6, email = $7, email_verified = $8, website = $9,
-             linkedin_url = $10, score = $11, status = $12,
-             personalized_message = $13, follow_up_message = $14, notes = $15, updated_at = NOW()
-         WHERE id = $16 AND user_id = $17
+             location = $5, phone = $6, whatsapp_status = $7, email = $8, email_verified = $9, website = $10,
+             linkedin_url = $11, score = $12, status = $13,
+             personalized_message = $14, follow_up_message = $15, notes = $16, updated_at = NOW()
+         WHERE id = $17 AND user_id = $18
          RETURNING *`,
         [
           b.company_name ?? cur.company_name,
@@ -806,7 +988,8 @@ export function registerLeadAgentRoutes(app: Express) {
           b.role_title ?? cur.role_title,
           b.industry ?? cur.industry,
           b.location ?? cur.location,
-          b.phone ?? cur.phone,
+          nextPhone,
+          nextWaStatus,
           nextEmail,
           nextEmailVerified,
           b.website ?? cur.website,
@@ -948,6 +1131,29 @@ Notes: ${lead.notes || ""}`,
           success: false,
           error: "No WhatsApp channel connected yet. Link your number in Settings → Channels.",
         });
+      }
+
+      // Enforce WhatsApp-only outreach: verify number before sending
+      if (lead.whatsapp_status === "not_on_whatsapp") {
+        return res.status(400).json({
+          success: false,
+          error: `Number ${lead.phone} is not registered on WhatsApp. Switch or update to an active WhatsApp mobile number first.`,
+        });
+      }
+
+      const verifyRes = await verifyWhatsAppNumbersForChannel(channel, [cleanPhone]);
+      if (verifyRes.connected && verifyRes.results[cleanPhone] !== undefined) {
+        const isRegistered = verifyRes.results[cleanPhone].exists;
+        await pool.query(
+          `UPDATE b2b_leads SET whatsapp_status = $1, whatsapp_checked_at = NOW(), updated_at = NOW() WHERE id = $2 AND user_id = $3`,
+          [isRegistered ? "verified" : "not_on_whatsapp", id, ownerId]
+        );
+        if (!isRegistered) {
+          return res.status(400).json({
+            success: false,
+            error: `Number ${lead.phone} is NOT registered on WhatsApp. Update it with a valid WhatsApp mobile number before messaging.`,
+          });
+        }
       }
 
       const wa = new WhatsAppApiService(channel);

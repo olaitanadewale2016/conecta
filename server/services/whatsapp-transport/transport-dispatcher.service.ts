@@ -16,6 +16,7 @@ import {
   recordSessionSendSuccess,
 } from "./anti-ban-safety";
 import {
+  checkBaileysWhatsAppNumbers,
   getBaileysLiveState,
   sendBaileysLocationMessage,
   sendBaileysMediaMessage,
@@ -68,6 +69,26 @@ export async function resolveEffectiveProvider(
   }
 
   return settings.activeProvider || "baileys";
+}
+
+export async function verifyWhatsAppNumbersForChannel(
+  channel: { id?: string | null; createdBy?: string | null; transportProvider?: string | null },
+  phones: string[]
+): Promise<{
+  connected: boolean;
+  provider: WhatsAppTransportProvider;
+  results: Record<string, { exists: boolean; normalizedPhone: string }>;
+}> {
+  const effective = await resolveEffectiveProvider(channel?.id);
+  if (effective === "baileys") {
+    const session = await getActiveBaileysSessionForChannel(channel);
+    if (!session) {
+      return { connected: false, provider: effective, results: {} };
+    }
+    const res = await checkBaileysWhatsAppNumbers(session.id, phones);
+    return { ...res, provider: effective };
+  }
+  return { connected: false, provider: effective, results: {} };
 }
 
 export function formatMetaMessageResponse(

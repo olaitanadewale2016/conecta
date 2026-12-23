@@ -50,6 +50,7 @@ import {
   UserPlus,
   Pencil,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
 
 export default function LeadAgent() {
@@ -64,7 +65,7 @@ export default function LeadAgent() {
   const [targetRoles, setTargetRoles] = useState("Founder, CEO, Director, HR Manager");
   const [enrichingLeadId, setEnrichingLeadId] = useState<number | null>(null);
   const [leadSearch, setLeadSearch] = useState("");
-  const [leadFilter, setLeadFilter] = useState<"all" | "has_phone" | "has_email" | "hot" | "contacted" | "booked">("all");
+  const [leadFilter, setLeadFilter] = useState<"all" | "wa_verified" | "has_phone" | "has_email" | "hot" | "contacted" | "booked">("all");
 
   const [profileForm, setProfileForm] = useState({
     business_name: "",
@@ -182,11 +183,15 @@ export default function LeadAgent() {
     onSuccess: (json) => {
       const data = json?.data || [];
       const withPhone = data.filter((l: any) => l.phone).length;
+      const onWa = data.filter((l: any) => l.whatsapp_status === "verified").length;
       const withEmail = data.filter((l: any) => l.email).length;
       const sources = Array.isArray(json?.sourcesUsed) ? json.sourcesUsed.join(", ") : json?.mode;
       toast({
-        title: `Found ${data.length} B2B leads`,
-        description: `${withPhone} with phone/WhatsApp • ${withEmail} with email (${sources || "live web"})`,
+        title: data.length > 0 ? `Found ${data.length} fresh B2B leads` : "No additional new leads found",
+        description:
+          data.length > 0
+            ? `${withPhone} phone (${onWa} on WhatsApp) • ${withEmail} email (${sources || "live web"})`
+            : "Try a different industry keyword or city for more fresh leads.",
       });
       setDiscoverQuery("");
       queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
@@ -300,6 +305,24 @@ export default function LeadAgent() {
       toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const verifyWhatsAppMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/lead-agent/leads/verify-whatsapp", {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "WhatsApp verification failed");
+      return json;
+    },
+    onSuccess: (json) => {
+      toast({
+        title: "WhatsApp verification complete",
+        description: `${json?.onWhatsApp || 0} on WhatsApp • ${json?.notOnWhatsApp || 0} not on WhatsApp (${json?.skippedNoPhone || 0} without phone).`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+    },
+    onError: (err: any) =>
+      toast({ title: "Verification error", description: err.message, variant: "destructive" }),
+  });
+
   const bulkEnrichMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/lead-agent/leads/enrich-all", {});
@@ -408,10 +431,12 @@ export default function LeadAgent() {
   const icp = profile?.icp_summary || {};
   const contactedCount = leads.filter((l) => ["contacted", "follow_up_sent", "replied", "booked"].includes(l.status)).length;
   const withPhoneCount = leads.filter((l) => Boolean(l.phone)).length;
+  const waVerifiedCount = leads.filter((l) => l.whatsapp_status === "verified").length;
   const withEmailCount = leads.filter((l) => Boolean(l.email)).length;
   const bookedCount = bookings.filter((b) => b.status === "scheduled" || b.status === "completed").length;
 
   const filteredLeads = leads.filter((l) => {
+    if (leadFilter === "wa_verified" && l.whatsapp_status !== "verified") return false;
     if (leadFilter === "has_phone" && !l.phone) return false;
     if (leadFilter === "has_email" && !l.email) return false;
     if (leadFilter === "hot" && l.score !== "hot") return false;
@@ -611,6 +636,20 @@ export default function LeadAgent() {
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={withPhoneCount === 0 || verifyWhatsAppMutation.isPending}
+                      onClick={() => verifyWhatsAppMutation.mutate()}
+                      className="h-7 text-xs gap-1 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                    >
+                      {verifyWhatsAppMutation.isPending ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-3 h-3" />
+                      )}
+                      Verify WhatsApp ({withPhoneCount})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
                       disabled={leads.length === 0 || bulkEnrichMutation.isPending}
                       onClick={() => bulkEnrichMutation.mutate()}
                       className="h-7 text-xs gap-1"
@@ -705,6 +744,7 @@ export default function LeadAgent() {
                       {(
                         [
                           ["all", `All (${leads.length})`],
+                          ["wa_verified", `On WhatsApp (${waVerifiedCount})`],
                           ["has_phone", `Has Phone (${withPhoneCount})`],
                           ["has_email", `Has Email (${withEmailCount})`],
                           ["hot", "Hot"],
@@ -786,7 +826,22 @@ export default function LeadAgent() {
                               <p className="flex flex-wrap items-center gap-1.5">
                                 <Phone className="w-3 h-3 text-muted-foreground shrink-0" />
                                 {lead.phone ? (
-                                  <span className="font-medium">{lead.phone}</span>
+                                  <>
+                                    <span className="font-medium">{lead.phone}</span>
+                                    {lead.whatsapp_status === "verified" ? (
+                                      <Badge variant="outline" className="text-[9px] text-emerald-700 border-emerald-300 bg-emerald-50 px-1.5 py-0">
+                                        On WhatsApp
+                                      </Badge>
+                                    ) : lead.whatsapp_status === "not_on_whatsapp" ? (
+                                      <Badge variant="outline" className="text-[9px] text-red-700 border-red-300 bg-red-50 px-1.5 py-0">
+                                        Not on WhatsApp
+                                      </Badge>
+                                    ) : (
+                                      <Badge variant="outline" className="text-[9px] text-muted-foreground px-1.5 py-0">
+                                        Unverified
+                                      </Badge>
+                                    )}
+                                  </>
                                 ) : (
                                   <button
                                     type="button"
@@ -909,17 +964,31 @@ export default function LeadAgent() {
                         </Button>
                         <Button
                           size="sm"
-                          disabled={!lead.phone || sendWhatsAppMutation.isPending}
+                          disabled={
+                            !lead.phone ||
+                            lead.whatsapp_status === "not_on_whatsapp" ||
+                            sendWhatsAppMutation.isPending
+                          }
                           onClick={() => sendWhatsAppMutation.mutate({ leadId: lead.id, isFollowUp: false })}
+                          title={
+                            lead.whatsapp_status === "not_on_whatsapp"
+                              ? "This number is not on WhatsApp"
+                              : "Send WhatsApp message"
+                          }
                           className="gap-1.5 text-xs bg-green-600 hover:bg-green-700"
                         >
-                          <Send className="w-3.5 h-3.5" /> Send WhatsApp
+                          <Send className="w-3.5 h-3.5" />
+                          {lead.whatsapp_status === "not_on_whatsapp" ? "Not on WhatsApp" : "Send WhatsApp"}
                         </Button>
                         {lead.follow_up_message && lead.status === "contacted" && (
                           <Button
                             size="sm"
                             variant="secondary"
-                            disabled={!lead.phone || sendWhatsAppMutation.isPending}
+                            disabled={
+                              !lead.phone ||
+                              lead.whatsapp_status === "not_on_whatsapp" ||
+                              sendWhatsAppMutation.isPending
+                            }
                             onClick={() => sendWhatsAppMutation.mutate({ leadId: lead.id, isFollowUp: true })}
                             className="gap-1.5 text-xs"
                           >
