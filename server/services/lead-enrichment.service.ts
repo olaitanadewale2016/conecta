@@ -1,4 +1,5 @@
 import dns from "dns/promises";
+import * as cheerio from "cheerio";
 import { generateAICompletion, getActiveAISettingsForChannel } from "./ai.service";
 
 export interface EnrichedLeadCandidate {
@@ -26,7 +27,23 @@ interface SearchHit {
   description: string;
   markdown?: string;
   metadata?: Record<string, any>;
+  sourceEngine?: string;
 }
+
+interface DeepCrawlResult {
+  website: string;
+  emails: string[];
+  phones: string[];
+  linkedinUrls: string[];
+  avatarUrl: string;
+  companyName?: string;
+  decisionMakers: Array<{ name: string; role: string }>;
+  textSnippet: string;
+  pagesCrawled: number;
+}
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
 // ─── Firecrawl Cloud Key Round-Robin Pool ───────────────────────────────────
 let fcKeyCursor = 0;
@@ -61,7 +78,9 @@ export function getEnrichmentStatus() {
     firecrawlKeyCount: fcKeys.length,
     firecrawlBaseUrl: getFirecrawlBaseUrl(),
     searxngConfigured: Boolean(searxngUrl),
-    mode: fcKeys.length > 0 ? "firecrawl" : searxngUrl ? "searxng" : "ai_only",
+    freeDirectoryEnabled: true,
+    deepCrawlerEnabled: true,
+    mode: fcKeys.length > 0 ? "firecrawl" : searxngUrl ? "searxng" : "multi_source_free",
   };
 }
 
@@ -77,7 +96,7 @@ function getOrderedFirecrawlKeys(): string[] {
   return ready.length > 0 ? ready : rotated;
 }
 
-async function firecrawlFetch(path: string, body: Record<string, any>, timeoutMs = 25_000): Promise<any> {
+async function firecrawlFetch(path: string, body: Record<string, any>, timeoutMs = 22_000): Promise<any> {
   const keys = getOrderedFirecrawlKeys();
   if (keys.length === 0) {
     throw new Error("FIRECRAWL_API_KEY is not configured.");
@@ -115,11 +134,7 @@ async function firecrawlFetch(path: string, body: Record<string, any>, timeoutMs
       }
       throw new Error(lastError);
     } catch (err: any) {
-      if (err?.name === "AbortError") {
-        lastError = "Firecrawl request timed out";
-      } else {
-        lastError = err?.message || lastError;
-      }
+      lastError = err?.name === "AbortError" ? "Firecrawl timed out" : err?.message || lastError;
       fcCooldowns.set(key, Date.now() + 60_000);
     } finally {
       clearTimeout(timer);
@@ -129,81 +144,7 @@ async function firecrawlFetch(path: string, body: Record<string, any>, timeoutMs
   throw new Error(lastError);
 }
 
-// ─── Search Providers (Firecrawl Cloud Search + optional SearXNG fallback) ──
-export async function searchWebLeads(query: string, limit = 6): Promise<SearchHit[]> {
-  if (getFirecrawlApiKeys().length > 0) {
-    try {
-      const json = await firecrawlFetch("/v1/search", {
-        query,
-        limit,
-        scrapeOptions: {
-          formats: ["markdown"],
-          onlyMainContent: true,
-        },
-      });
-      const data = Array.isArray(json?.data) ? json.data : [];
-      return data
-        .filter((d: any) => d?.url)
-        .map((d: any) => ({
-          url: String(d.url),
-          title: String(d.title || d.metadata?.title || ""),
-          description: String(d.description || d.metadata?.description || ""),
-          markdown: typeof d.markdown === "string" ? d.markdown : undefined,
-          metadata: d.metadata && typeof d.metadata === "object" ? d.metadata : undefined,
-        }));
-    } catch (err: any) {
-      console.warn("[LeadEnrich] Firecrawl search failed, checking fallback:", err?.message);
-    }
-  }
-
-  const searxUrl = (process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");
-  if (searxUrl) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    try {
-      const url = `${searxUrl}/search?q=${encodeURIComponent(query)}&format=json&language=en`;
-      const res = await fetch(url, { signal: controller.signal });
-      if (res.ok) {
-        const json = await res.json();
-        const results = Array.isArray(json?.results) ? json.results : [];
-        return results.slice(0, limit).map((r: any) => ({
-          url: String(r.url || ""),
-          title: String(r.title || ""),
-          description: String(r.content || ""),
-        })).filter((r: SearchHit) => r.url);
-      }
-    } catch (err: any) {
-      console.warn("[LeadEnrich] SearXNG search failed:", err?.message);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  return [];
-}
-
-export async function scrapePageWithFirecrawl(url: string): Promise<{ markdown: string; metadata: Record<string, any> } | null> {
-  if (!url || getFirecrawlApiKeys().length === 0) return null;
-  if (/linkedin\.com/i.test(url)) return null; // Never scrape LinkedIn pages directly
-  try {
-    const normalized = url.startsWith("http") ? url : `https://${url}`;
-    const json = await firecrawlFetch("/v1/scrape", {
-      url: normalized,
-      formats: ["markdown"],
-      onlyMainContent: false,
-    });
-    const data = json?.data || {};
-    return {
-      markdown: String(data.markdown || "").slice(0, 12_000),
-      metadata: data.metadata && typeof data.metadata === "object" ? data.metadata : {},
-    };
-  } catch (err: any) {
-    console.warn("[LeadEnrich] Firecrawl scrape skipped for", url, err?.message);
-    return null;
-  }
-}
-
-// ─── Extractors (Emails, Mobile/WhatsApp, LinkedIn, Avatars) ───────────────
+// ─── Extractors (Emails, Mobile/WhatsApp, LinkedIn, Avatars, JSON-LD) ──────
 const IGNORED_EMAIL_DOMAINS = [
   "example.com",
   "domain.com",
@@ -215,20 +156,50 @@ const IGNORED_EMAIL_DOMAINS = [
   "googleapis.com",
   "googleusercontent.com",
   "cloudflare.com",
+  "duckduckgo.com",
+  "openstreetmap.org",
 ];
+
+const GENERIC_EMAIL_PREFIXES = new Set([
+  "info",
+  "hello",
+  "contact",
+  "support",
+  "sales",
+  "admin",
+  "office",
+  "enquiries",
+  "enquiry",
+  "help",
+  "customercare",
+  "noreply",
+  "no-reply",
+]);
+
+export function rankEmails(emails: string[]): string[] {
+  return [...emails].sort((a, b) => {
+    const pa = a.split("@")[0].toLowerCase();
+    const pb = b.split("@")[0].toLowerCase();
+    const aExec = /^(hr|people|careers|founder|ceo|md|director)/.test(pa) ? 0 : GENERIC_EMAIL_PREFIXES.has(pa) ? 2 : 1;
+    const bExec = /^(hr|people|careers|founder|ceo|md|director)/.test(pb) ? 0 : GENERIC_EMAIL_PREFIXES.has(pb) ? 2 : 1;
+    return aExec - bExec;
+  });
+}
 
 export function extractPublicEmails(text: string): string[] {
   if (!text) return [];
-  const matches = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,12}/g) || [];
+  const decoded = text.replace(/\[at\]|\(at\)/gi, "@").replace(/\[dot\]|\(dot\)/gi, ".");
+  const matches = decoded.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,12}/g) || [];
   const out: string[] = [];
   for (const raw of matches) {
     const email = raw.toLowerCase().trim().replace(/[.,;:)>\]'"]+$/, "");
     if (/\.(png|jpg|jpeg|gif|svg|webp|css|js|ico|woff|woff2)$/i.test(email)) continue;
+    if (/^(noreply|no-reply|donotreply|mailer-daemon)@/i.test(email)) continue;
     const domain = email.split("@")[1] || "";
     if (!domain || IGNORED_EMAIL_DOMAINS.some((d) => domain.endsWith(d))) continue;
     if (!out.includes(email)) out.push(email);
   }
-  return out.slice(0, 12);
+  return rankEmails(out).slice(0, 15);
 }
 
 export function extractPublicPhones(text: string): string[] {
@@ -237,8 +208,8 @@ export function extractPublicPhones(text: string): string[] {
   const pushClean = (raw: string) => {
     const digits = raw.replace(/\D/g, "");
     if (digits.length < 10 || digits.length > 15) return;
-    // Filter out obvious year/date/timestamp numbers
     if (/^20\d{2}(0[1-9]|1[0-2])/.test(digits)) return;
+    if (/^(.)\1{7,}$/.test(digits)) return; // 0000000000 etc.
     let normalized = digits;
     if (normalized.length === 11 && /^0[789][01]\d{8}$/.test(normalized)) {
       normalized = `234${normalized.slice(1)}`;
@@ -246,22 +217,22 @@ export function extractPublicPhones(text: string): string[] {
     if (!out.includes(normalized)) out.push(normalized);
   };
 
-  // Priority 1: explicit WhatsApp links
+  // Priority 1: WhatsApp links
   const waLinks = text.match(/(?:wa\.me\/|api\.whatsapp\.com\/send\?[^\s)"']*phone=)\+?[\d\s()-]{10,18}/gi) || [];
   for (const m of waLinks) pushClean(m.replace(/.*?(?:wa\.me\/|phone=)/i, ""));
 
-  // Priority 2: explicit tel: links
+  // Priority 2: tel: links
   const telLinks = text.match(/tel:\+?[\d\s()-]{10,20}/gi) || [];
   for (const m of telLinks) pushClean(m.replace(/^tel:/i, ""));
 
-  // Priority 3: Nigerian & international mobile formats in text
+  // Priority 3: International + local mobile numbers
   const intlMatches = text.match(/(?:\+|00)\d{1,3}[\s.-]?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}/g) || [];
   for (const m of intlMatches) pushClean(m);
 
   const ngLocal = text.match(/\b0[789][01]\d[\s.-]?\d{3}[\s.-]?\d{4}\b/g) || [];
   for (const m of ngLocal) pushClean(m);
 
-  return out.slice(0, 8);
+  return out.slice(0, 10);
 }
 
 export function extractLinkedInUrls(text: string): string[] {
@@ -272,7 +243,7 @@ export function extractLinkedInUrls(text: string): string[] {
     const clean = m.split("?")[0].replace(/\/+$/, "");
     if (!unique.includes(clean)) unique.push(clean);
   }
-  return unique.slice(0, 5);
+  return unique.slice(0, 8);
 }
 
 export function getDomainFromUrl(url: string): string {
@@ -290,7 +261,7 @@ export function pickSafeAvatarUrl(websiteUrl: string, metadata?: Record<string, 
     return og;
   }
   const domain = getDomainFromUrl(websiteUrl);
-  if (domain && !domain.includes("linkedin.com") && !domain.includes("facebook.com")) {
+  if (domain && !domain.includes("linkedin.com") && !domain.includes("facebook.com") && !domain.includes("duckduckgo.com")) {
     return `https://unavatar.io/${domain}`;
   }
   return "";
@@ -322,19 +293,490 @@ export async function verifyEmailDomain(email: string): Promise<boolean> {
   }
 }
 
-// ─── High-Level Decision-Maker Discovery Pipeline ───────────────────────────
+// ─── Free Direct HTML + Cheerio Multi-Page Crawler (Zero API Keys Required) ──
+async function fetchHtmlRaw(url: string, timeoutMs = 8000): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      redirect: "follow",
+      headers: {
+        "User-Agent": BROWSER_UA,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get("content-type") || "";
+    if (!ct.includes("html") && !ct.includes("text") && !ct.includes("json")) return null;
+    return (await res.text()).slice(0, 250_000);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseHtmlContactSignals(html: string, baseUrl: string) {
+  const $ = cheerio.load(html);
+  const emails = new Set<string>();
+  const phones = new Set<string>();
+  const linkedins = new Set<string>();
+  const decisionMakers: Array<{ name: string; role: string }> = [];
+  const candidateSubpages = new Set<string>();
+
+  const ogImage =
+    $('meta[property="og:image"]').attr("content") ||
+    $('meta[name="twitter:image"]').attr("content") ||
+    "";
+  const siteTitle = $("title").first().text().trim();
+
+  // Extract explicit links: mailto:, tel:, wa.me, linkedin, and internal contact/about/team pages
+  $("a[href]").each((_, el) => {
+    const href = String($(el).attr("href") || "").trim();
+    if (!href) return;
+    if (href.toLowerCase().startsWith("mailto:")) {
+      extractPublicEmails(href.slice(7)).forEach((e) => emails.add(e));
+    } else if (href.toLowerCase().startsWith("tel:")) {
+      extractPublicPhones(href).forEach((p) => phones.add(p));
+    } else if (/wa\.me\/|api\.whatsapp\.com/i.test(href)) {
+      extractPublicPhones(href).forEach((p) => phones.add(p));
+    } else if (/linkedin\.com\/(?:in|company)\//i.test(href)) {
+      extractLinkedInUrls(href).forEach((l) => linkedins.add(l));
+    } else if (/\/(contact|contact-us|about|about-us|team|leadership|our-team|management|people)\b/i.test(href)) {
+      try {
+        const resolved = new URL(href, baseUrl).toString();
+        if (getDomainFromUrl(resolved) === getDomainFromUrl(baseUrl)) {
+          candidateSubpages.add(resolved.split("#")[0]);
+        }
+      } catch {}
+    }
+  });
+
+  // Parse JSON-LD structured data (Organization / LocalBusiness / Person)
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      const json = JSON.parse($(el).text());
+      const items = Array.isArray(json) ? json : json?.["@graph"] ? json["@graph"] : [json];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        if (item.email) extractPublicEmails(String(item.email)).forEach((e) => emails.add(e));
+        if (item.telephone) extractPublicPhones(String(item.telephone)).forEach((p) => phones.add(p));
+        if (Array.isArray(item.sameAs)) {
+          item.sameAs.forEach((s: any) => extractLinkedInUrls(String(s)).forEach((l) => linkedins.add(l)));
+        }
+        if (item.founder) {
+          const founders = Array.isArray(item.founder) ? item.founder : [item.founder];
+          for (const f of founders) {
+            if (f?.name) decisionMakers.push({ name: String(f.name).trim(), role: "Founder" });
+          }
+        }
+        if (item["@type"] === "Person" && item.name) {
+          decisionMakers.push({
+            name: String(item.name).trim(),
+            role: String(item.jobTitle || "Leadership").trim(),
+          });
+        }
+      }
+    } catch {}
+  });
+
+  // Remove noisy script/style before text regex
+  $("script, style, noscript").remove();
+  const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+  extractPublicEmails(bodyText).forEach((e) => emails.add(e));
+  extractPublicPhones(bodyText).forEach((p) => phones.add(p));
+
+  return {
+    emails: Array.from(emails),
+    phones: Array.from(phones),
+    linkedins: Array.from(linkedins),
+    ogImage: ogImage ? new URL(ogImage, baseUrl).toString() : "",
+    siteTitle,
+    decisionMakers,
+    candidateSubpages: Array.from(candidateSubpages),
+    bodyText: bodyText.slice(0, 4000),
+  };
+}
+
+export async function crawlCompanySiteDeep(rawUrl: string): Promise<DeepCrawlResult | null> {
+  if (!rawUrl || /linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com/i.test(rawUrl)) {
+    return null;
+  }
+  const normalized = rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}`;
+  let origin = "";
+  try {
+    origin = new URL(normalized).origin;
+  } catch {
+    return null;
+  }
+
+  const emailSet = new Set<string>();
+  const phoneSet = new Set<string>();
+  const liSet = new Set<string>();
+  const decisionMakers: Array<{ name: string; role: string }> = [];
+  let avatarUrl = "";
+  let companyName = "";
+  let textSnippet = "";
+  let pagesCrawled = 0;
+
+  // Step 1: Fetch homepage (Firecrawl if configured, fallback to direct fetch)
+  let homeHtml = await fetchHtmlRaw(normalized, 8000);
+  const subpagesToCheck = new Set<string>([
+    `${origin}/contact`,
+    `${origin}/contact-us`,
+    `${origin}/about`,
+    `${origin}/team`,
+    `${origin}/leadership`,
+  ]);
+
+  if (homeHtml) {
+    pagesCrawled++;
+    const parsed = parseHtmlContactSignals(homeHtml, normalized);
+    parsed.emails.forEach((e) => emailSet.add(e));
+    parsed.phones.forEach((p) => phoneSet.add(p));
+    parsed.linkedins.forEach((l) => liSet.add(l));
+    decisionMakers.push(...parsed.decisionMakers);
+    if (parsed.ogImage && /^https?:\/\//i.test(parsed.ogImage)) avatarUrl = parsed.ogImage;
+    if (parsed.siteTitle) companyName = parsed.siteTitle.split(/[|\-–—]/)[0].trim();
+    textSnippet += parsed.bodyText.slice(0, 2200);
+    parsed.candidateSubpages.slice(0, 5).forEach((s) => subpagesToCheck.add(s));
+  } else if (getFirecrawlApiKeys().length > 0) {
+    const fc = await scrapePageWithFirecrawl(normalized);
+    if (fc) {
+      pagesCrawled++;
+      extractPublicEmails(fc.markdown).forEach((e) => emailSet.add(e));
+      extractPublicPhones(fc.markdown).forEach((p) => phoneSet.add(p));
+      extractLinkedInUrls(fc.markdown).forEach((l) => liSet.add(l));
+      avatarUrl = pickSafeAvatarUrl(normalized, fc.metadata);
+      textSnippet += fc.markdown.slice(0, 2500);
+    }
+  }
+
+  // Step 2: Crawl contact/about/team pages in parallel if we still want richer contact/people data
+  const targets = Array.from(subpagesToCheck).filter((u) => u !== normalized).slice(0, 4);
+  if (targets.length > 0) {
+    const results = await Promise.allSettled(targets.map((u) => fetchHtmlRaw(u, 6500)));
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (r.status !== "fulfilled" || !r.value) continue;
+      pagesCrawled++;
+      const parsed = parseHtmlContactSignals(r.value, targets[i]);
+      parsed.emails.forEach((e) => emailSet.add(e));
+      parsed.phones.forEach((p) => phoneSet.add(p));
+      parsed.linkedins.forEach((l) => liSet.add(l));
+      decisionMakers.push(...parsed.decisionMakers);
+      if (!avatarUrl && parsed.ogImage && /^https?:\/\//i.test(parsed.ogImage)) avatarUrl = parsed.ogImage;
+      textSnippet += `\n[${targets[i]}]\n${parsed.bodyText.slice(0, 1500)}`;
+    }
+  }
+
+  if (pagesCrawled === 0) return null;
+  if (!avatarUrl) avatarUrl = pickSafeAvatarUrl(normalized);
+
+  return {
+    website: normalized,
+    emails: rankEmails(Array.from(emailSet)),
+    phones: Array.from(phoneSet),
+    linkedinUrls: Array.from(liSet),
+    avatarUrl,
+    companyName,
+    decisionMakers,
+    textSnippet: textSnippet.slice(0, 5000),
+    pagesCrawled,
+  };
+}
+
+// ─── Free OpenStreetMap Business Directory Discovery (Nominatim + Overpass) ─
+const OSM_CATEGORY_MAP: Array<{ keywords: RegExp; tags: string[]; label: string }> = [
+  { keywords: /hotel|hospitality|resort|guest|lodge/i, tags: ['tourism~"hotel|guest_house|resort"'], label: "Hospitality" },
+  { keywords: /school|academy|college|university|educat/i, tags: ['amenity~"school|college|university"'], label: "Education" },
+  { keywords: /clinic|hospital|medical|health|dental|doctor/i, tags: ['amenity~"hospital|clinic|doctors|dentist"'], label: "Healthcare" },
+  { keywords: /pharmac|chemist|med/i, tags: ['amenity="pharmacy"'], label: "Pharmacy" },
+  { keywords: /restaurant|food|cafe|cater|bakery|eatery/i, tags: ['amenity~"restaurant|cafe|fast_food"'], label: "Food & Beverage" },
+  { keywords: /real estate|property|housing|developer|realtor/i, tags: ['office~"estate_agent|property_management|construction"'], label: "Real Estate" },
+  { keywords: /fintech|bank|finance|insurance|microfinance|accounting/i, tags: ['amenity="bank"', 'office~"financial|insurance|accountant"'], label: "Finance" },
+  { keywords: /tech|software|it|saas|startup|digital|marketing|agency|consult/i, tags: ['office~"it|company|consulting|advertising|telecommunication"'], label: "Technology & Services" },
+  { keywords: /logistics|transport|shipping|courier|cargo|delivery/i, tags: ['office~"logistics|transport|courier"'], label: "Logistics" },
+  { keywords: /solar|energy|power|engineer|manufactur|industrial/i, tags: ['office~"energy|engineer|company"', 'craft'], label: "Energy & Industrial" },
+  { keywords: /supermarket|retail|mall|shop|store|fashion|boutique|ecommerce/i, tags: ['shop~"supermarket|mall|department_store|electronics|clothes"'], label: "Retail" },
+  { keywords: /auto|car|motor|garage|mechanic/i, tags: ['shop~"car|car_repair|car_parts"'], label: "Automotive" },
+  { keywords: /law|legal|solicitor|attorney/i, tags: ['office="lawyer"'], label: "Legal" },
+];
+
+export async function searchOsmBusinesses(query: string, location: string, limit = 10): Promise<EnrichedLeadCandidate[]> {
+  try {
+    // 1. Geocode location via Nominatim
+    const geoCtrl = new AbortController();
+    const geoTimer = setTimeout(() => geoCtrl.abort(), 7000);
+    const geoUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(location || "Lagos, Nigeria")}`;
+    const geoRes = await fetch(geoUrl, {
+      headers: { "User-Agent": "ConectaLeadAgent/1.0 (https://conecta-0p54.onrender.com)" },
+      signal: geoCtrl.signal,
+    }).finally(() => clearTimeout(geoTimer));
+
+    if (!geoRes.ok) return [];
+    const geoData: any[] = await geoRes.json();
+    const place = geoData?.[0];
+    if (!place?.boundingbox) return [];
+
+    // Clamp bounding box slightly around center so Overpass runs fast
+    const lat = parseFloat(place.lat);
+    const lon = parseFloat(place.lon);
+    const delta = 0.22;
+    const south = (lat - delta).toFixed(4);
+    const north = (lat + delta).toFixed(4);
+    const west = (lon - delta).toFixed(4);
+    const east = (lon + delta).toFixed(4);
+    const bbox = `${south},${west},${north},${east}`;
+
+    const matchedCats = OSM_CATEGORY_MAP.filter((c) => c.keywords.test(query));
+    const tagSelectors: string[] = [];
+    if (matchedCats.length > 0) {
+      for (const cat of matchedCats.slice(0, 2)) {
+        for (const t of cat.tags) {
+          tagSelectors.push(`nwr[${t}](${bbox});`);
+        }
+      }
+    } else {
+      tagSelectors.push(
+        `nwr["office"]["phone"](${bbox});`,
+        `nwr["office"]["website"](${bbox});`,
+        `nwr["shop"]["phone"](${bbox});`,
+        `nwr["amenity"~"hotel|school|clinic|hospital|restaurant"]["phone"](${bbox});`
+      );
+    }
+
+    const overpassQl = `[out:json][timeout:14];(${tagSelectors.join("")});out center 45;`;
+    const ovCtrl = new AbortController();
+    const ovTimer = setTimeout(() => ovCtrl.abort(), 14_000);
+    const ovRes = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "ConectaLeadAgent/1.0",
+      },
+      body: `data=${encodeURIComponent(overpassQl)}`,
+      signal: ovCtrl.signal,
+    }).finally(() => clearTimeout(ovTimer));
+
+    if (!ovRes.ok) return [];
+    const ovJson: any = await ovRes.json();
+    const elements: any[] = Array.isArray(ovJson?.elements) ? ovJson.elements : [];
+
+    // Prefer records that actually have phone, email, or website
+    const scored = elements
+      .filter((el) => el?.tags?.name)
+      .map((el) => {
+        const tags = el.tags || {};
+        const rawPhone =
+          tags["contact:whatsapp"] ||
+          tags["contact:mobile"] ||
+          tags["phone"] ||
+          tags["contact:phone"] ||
+          "";
+        const rawEmail = tags["email"] || tags["contact:email"] || "";
+        const rawWebsite = tags["website"] || tags["contact:website"] || tags["url"] || "";
+        const phones = extractPublicPhones(String(rawPhone));
+        const emails = extractPublicEmails(String(rawEmail));
+        const contactScore = (phones.length > 0 ? 3 : 0) + (emails.length > 0 ? 2 : 0) + (rawWebsite ? 2 : 0);
+        return { el, tags, phones, emails, rawWebsite, contactScore };
+      })
+      .filter((item) => item.contactScore > 0)
+      .sort((a, b) => b.contactScore - a.contactScore)
+      .slice(0, limit);
+
+    const out: EnrichedLeadCandidate[] = [];
+    for (const item of scored) {
+      const addr = [item.tags["addr:street"], item.tags["addr:city"] || location].filter(Boolean).join(", ");
+      const industry =
+        matchedCats[0]?.label ||
+        item.tags.office ||
+        item.tags.amenity ||
+        item.tags.shop ||
+        "Business";
+      const email = item.emails[0] || "";
+      const emailVerified = email ? await verifyEmailDomain(email) : false;
+      const website = String(item.rawWebsite || "").trim();
+      out.push({
+        company_name: String(item.tags.name).trim(),
+        contact_name: "",
+        role_title: "Director / Management",
+        industry: String(industry).replace(/_/g, " "),
+        location: addr || location,
+        phone: item.phones[0] || "",
+        email,
+        email_verified: emailVerified,
+        website,
+        linkedin_url: "",
+        avatar_url: website ? pickSafeAvatarUrl(website) : "",
+        source_url: website || `https://www.openstreetmap.org/${item.el.type}/${item.el.id}`,
+        score: item.phones[0] ? "hot" : "warm",
+        notes: `Verified local business from directory${addr ? ` at ${addr}` : ""}.`,
+        source: "directory_osm",
+      });
+    }
+    return out;
+  } catch (err: any) {
+    console.warn("[LeadEnrich] OSM business directory query skipped:", err?.message);
+    return [];
+  }
+}
+
+// ─── Free Public Web Search Fallback (DuckDuckGo HTML + Cheerio) ───────────
+async function searchDuckDuckGoHtml(query: string, limit = 8): Promise<SearchHit[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      method: "GET",
+      headers: {
+        "User-Agent": BROWSER_UA,
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    if (/captcha|anomaly|robot/i.test(html) && !html.includes("result__a")) {
+      return [];
+    }
+
+    const $ = cheerio.load(html);
+    const hits: SearchHit[] = [];
+    $(".result").each((_, el) => {
+      if (hits.length >= limit) return;
+      const a = $(el).find("a.result__a").first();
+      let href = String(a.attr("href") || "").trim();
+      if (href.includes("uddg=")) {
+        try {
+          const parsed = new URL(href.startsWith("//") ? `https:${href}` : href);
+          href = parsed.searchParams.get("uddg") || href;
+        } catch {}
+      }
+      if (!href.startsWith("http")) return;
+      const title = a.text().trim();
+      const description = $(el).find(".result__snippet").first().text().trim();
+      hits.push({ url: href, title, description, sourceEngine: "duckduckgo" });
+    });
+    return hits;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ─── Unified Search Provider (Firecrawl Cloud -> SearXNG -> DuckDuckGo) ─────
+export async function searchWebLeads(query: string, limit = 8): Promise<SearchHit[]> {
+  if (getFirecrawlApiKeys().length > 0) {
+    try {
+      const json = await firecrawlFetch("/v1/search", {
+        query,
+        limit,
+        scrapeOptions: {
+          formats: ["markdown"],
+          onlyMainContent: false,
+        },
+      });
+      const data = Array.isArray(json?.data) ? json.data : [];
+      if (data.length > 0) {
+        return data
+          .filter((d: any) => d?.url)
+          .map((d: any) => ({
+            url: String(d.url),
+            title: String(d.title || d.metadata?.title || ""),
+            description: String(d.description || d.metadata?.description || ""),
+            markdown: typeof d.markdown === "string" ? d.markdown : undefined,
+            metadata: d.metadata && typeof d.metadata === "object" ? d.metadata : undefined,
+            sourceEngine: "firecrawl",
+          }));
+      }
+    } catch (err: any) {
+      console.warn("[LeadEnrich] Firecrawl search failed, using fallback:", err?.message);
+    }
+  }
+
+  const searxUrl = (process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");
+  if (searxUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const url = `${searxUrl}/search?q=${encodeURIComponent(query)}&format=json&language=en`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.ok) {
+        const json = await res.json();
+        const results = Array.isArray(json?.results) ? json.results : [];
+        if (results.length > 0) {
+          return results
+            .slice(0, limit)
+            .map((r: any) => ({
+              url: String(r.url || ""),
+              title: String(r.title || ""),
+              description: String(r.content || ""),
+              sourceEngine: "searxng",
+            }))
+            .filter((r: SearchHit) => r.url);
+        }
+      }
+    } catch {
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return await searchDuckDuckGoHtml(query, limit);
+}
+
+export async function scrapePageWithFirecrawl(url: string): Promise<{ markdown: string; metadata: Record<string, any> } | null> {
+  if (!url || getFirecrawlApiKeys().length === 0) return null;
+  if (/linkedin\.com/i.test(url)) return null;
+  try {
+    const normalized = url.startsWith("http") ? url : `https://${url}`;
+    const json = await firecrawlFetch("/v1/scrape", {
+      url: normalized,
+      formats: ["markdown"],
+      onlyMainContent: false,
+    });
+    const data = json?.data || {};
+    return {
+      markdown: String(data.markdown || "").slice(0, 12_000),
+      metadata: data.metadata && typeof data.metadata === "object" ? data.metadata : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ─── Helper: Extract contact name + role from public LinkedIn search title ─
+function parseLinkedInSnippetTitle(title: string, desc: string): { contact_name: string; role_title: string; company_name: string } {
+  const cleanTitle = title.replace(/\s*\|\s*LinkedIn.*$/i, "").trim();
+  const parts = cleanTitle.split(/\s+-\s+|\s+–\s+/);
+  const contact_name = (parts[0] || "").trim();
+  const rest = parts.slice(1).join(" - ").trim();
+  let role_title = rest;
+  let company_name = "";
+  const atMatch = rest.match(/^(.*?)\s+(?:at|@)\s+(.+)$/i);
+  if (atMatch) {
+    role_title = atMatch[1].trim();
+    company_name = atMatch[2].trim();
+  } else if (!company_name && desc) {
+    const compMatch = desc.match(/(?:Experience|Company):\s*([^·.\n]+)/i);
+    if (compMatch) company_name = compMatch[1].trim();
+  }
+  return { contact_name, role_title, company_name };
+}
+
+// ─── High-Level Explee-Style Decision-Maker Discovery Pipeline ──────────────
 export async function discoverEnrichedLeads(params: {
   query: string;
   location: string;
   targetRoles: string;
   icpSummary: Record<string, any>;
-}): Promise<{ leads: EnrichedLeadCandidate[]; mode: string }> {
+}): Promise<{ leads: EnrichedLeadCandidate[]; mode: string; sourcesUsed: string[] }> {
   const status = getEnrichmentStatus();
-  const aiConfig = await getActiveAISettingsForChannel(null);
-  if (!aiConfig?.apiKey) {
-    throw new Error("AI service is not configured yet.");
-  }
-
   const targetRoles =
     params.targetRoles.trim() ||
     "Founder, CEO, Managing Director, Director, HR Manager, Head of HR";
@@ -342,174 +784,270 @@ export async function discoverEnrichedLeads(params: {
   const coreQuery =
     params.query.trim() ||
     (Array.isArray(params.icpSummary?.targetIndustries) && params.icpSummary.targetIndustries[0]) ||
-    "B2B companies";
+    "companies";
 
-  // Stage 1: If Firecrawl Cloud or SearXNG is configured, run real web + public LinkedIn searches
-  if (status.mode !== "ai_only") {
-    const roleTerms = targetRoles
-      .split(",")
-      .map((r) => r.trim())
-      .filter(Boolean)
-      .slice(0, 4)
-      .map((r) => `"${r}"`)
-      .join(" OR ");
+  const roleTerms = targetRoles
+    .split(",")
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((r) => `"${r}"`)
+    .join(" OR ");
 
-    const [companyHits, linkedinHits] = await Promise.all([
-      searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 6),
-      searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 5),
-    ]);
+  const sourcesUsed = new Set<string>();
 
-    const allHits = [...companyHits, ...linkedinHits];
-    if (allHits.length > 0) {
-      const enrichedEvidence = allHits.slice(0, 10).map((hit, idx) => {
-        const textBlob = `${hit.title}\n${hit.description}\n${(hit.markdown || "").slice(0, 2800)}`;
-        const emails = extractPublicEmails(textBlob);
-        const phones = extractPublicPhones(textBlob);
-        const linkedInLinks = extractLinkedInUrls(`${hit.url}\n${textBlob}`);
-        const avatar = pickSafeAvatarUrl(hit.url, hit.metadata);
-        return {
-          idx: idx + 1,
-          url: hit.url,
-          title: hit.title,
-          description: hit.description.slice(0, 400),
-          foundEmails: emails,
-          foundPhones: phones,
-          foundLinkedIn: linkedInLinks,
-          avatarUrl: avatar,
-          excerpt: (hit.markdown || "").slice(0, 1200),
-        };
-      });
+  // Stage 1: Run Web Search (Firecrawl/SearXNG/DDG), Public LinkedIn Search, & OSM Business Directory in parallel!
+  const [webCompanyHits, linkedinHits, osmLeads] = await Promise.all([
+    searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 6),
+    searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 6),
+    searchOsmBusinesses(coreQuery, location, 8),
+  ]);
 
-      const raw = await generateAICompletion(
-        aiConfig,
-        [
-          {
-            role: "system",
-            content: `You are a B2B lead enrichment engine. Extract real companies and top decision-makers (${targetRoles}) STRICTLY from the search & scraped evidence below.
-CRITICAL RULES:
-- NEVER invent, guess, or fabricate phone numbers or email addresses.
-- ONLY copy phone numbers that appear in "foundPhones" or "excerpt". Leave "" if not found.
-- ONLY copy email addresses that appear in "foundEmails" or "excerpt". Leave "" if not found.
-- Prefer Founder, CEO, Managing Director, Director, HR Manager, or Head of HR contacts when present.
-- Preserve exact LinkedIn URLs, source URLs, and avatar URLs from the evidence.
-Return ONLY valid JSON:
-{
-  "leads": [
-    {
-      "company_name": "Company Name",
-      "contact_name": "Full Name if found in evidence else empty",
-      "role_title": "Founder / Director / HR / CEO etc.",
-      "industry": "Industry",
-      "location": "City, Country",
-      "phone": "Exact phone from evidence or empty",
-      "email": "Exact email from evidence or empty",
-      "website": "Company website URL",
-      "linkedin_url": "LinkedIn URL if found else empty",
-      "avatar_url": "avatarUrl from evidence or empty",
-      "source_url": "Source URL",
-      "score": "hot",
-      "notes": "Why they match the ICP + summary of public contact info found"
+  if (osmLeads.length > 0) sourcesUsed.add("openstreetmap");
+  webCompanyHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
+  linkedinHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
+
+  // Stage 2: Deep-crawl top unique company websites (both from web search & OSM directory)
+  const websiteQueue: string[] = [];
+  for (const hit of webCompanyHits) {
+    if (!/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|wikipedia\.org/i.test(hit.url)) {
+      websiteQueue.push(hit.url);
     }
-  ]
-}`,
-          },
-          {
-            role: "user",
-            content: `ICP: ${JSON.stringify(params.icpSummary)}
-Target Query: ${coreQuery}
-Location: ${location}
-Target Decision-Makers: ${targetRoles}
+  }
+  for (const ol of osmLeads) {
+    if (ol.website && (!ol.phone || !ol.email)) {
+      websiteQueue.push(ol.website);
+    }
+  }
 
-Web & Public LinkedIn Evidence:
-${JSON.stringify(enrichedEvidence, null, 2)}`,
-          },
-        ],
-        { jsonMode: true, timeoutMs: 45_000 }
-      );
+  const uniqueDomains = new Map<string, string>();
+  for (const u of websiteQueue) {
+    const d = getDomainFromUrl(u);
+    if (d && !uniqueDomains.has(d)) uniqueDomains.set(d, u);
+  }
 
-      const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-      const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
-      const list = Array.isArray(parsed?.leads) ? parsed.leads.slice(0, 8) : [];
-
-      const candidates: EnrichedLeadCandidate[] = [];
-      for (const l of list) {
-        if (!l?.company_name) continue;
-        const email = String(l.email || "").trim().toLowerCase();
-        const emailVerified = email ? await verifyEmailDomain(email) : false;
-        const sourceUrl = String(l.source_url || l.website || "").trim();
-        const website = String(l.website || (!/linkedin\.com/i.test(sourceUrl) ? sourceUrl : "")).trim();
-        candidates.push({
-          company_name: String(l.company_name).trim(),
-          contact_name: String(l.contact_name || "").trim(),
-          role_title: String(l.role_title || "").trim(),
-          industry: String(l.industry || "").trim(),
-          location: String(l.location || location).trim(),
-          phone: String(l.phone || "").trim(),
-          email,
-          email_verified: emailVerified,
-          website,
-          linkedin_url: String(l.linkedin_url || "").trim(),
-          avatar_url: String(l.avatar_url || pickSafeAvatarUrl(website)).trim(),
-          source_url: sourceUrl,
-          score: ["hot", "warm", "cold"].includes(l.score) ? l.score : "warm",
-          notes: String(l.notes || "").trim(),
-          source: status.mode === "firecrawl" ? "firecrawl_web" : "searxng_web",
-          enrichment_data: {
-            enrichedAt: new Date().toISOString(),
-            provider: status.mode,
-            targetRoles,
-          },
-        });
-      }
-
-      if (candidates.length > 0) {
-        return { leads: candidates, mode: status.mode };
+  const crawlTargets = Array.from(uniqueDomains.values()).slice(0, 6);
+  const crawledMap = new Map<string, DeepCrawlResult>();
+  if (crawlTargets.length > 0) {
+    const crawled = await Promise.allSettled(crawlTargets.map((u) => crawlCompanySiteDeep(u)));
+    for (let i = 0; i < crawled.length; i++) {
+      const r = crawled[i];
+      if (r.status === "fulfilled" && r.value) {
+        crawledMap.set(getDomainFromUrl(crawlTargets[i]), r.value);
+        sourcesUsed.add("web_crawler");
       }
     }
   }
 
-  // Fallback: AI ICP profile suggestions (honestly leaves phone/email empty until web enrichment runs)
+  // Merge deep-crawled contacts into OSM leads
+  const finalLeads: EnrichedLeadCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUniqueLead = (lead: EnrichedLeadCandidate) => {
+    const key = (getDomainFromUrl(lead.website) || lead.company_name.toLowerCase()).trim();
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    finalLeads.push(lead);
+  };
+
+  for (const ol of osmLeads) {
+    const d = getDomainFromUrl(ol.website);
+    const deep = d ? crawledMap.get(d) : undefined;
+    const phone = ol.phone || deep?.phones[0] || "";
+    const email = ol.email || deep?.emails[0] || "";
+    const contactName = ol.contact_name || deep?.decisionMakers[0]?.name || "";
+    const roleTitle = deep?.decisionMakers[0]?.role || ol.role_title;
+    const linkedinUrl = ol.linkedin_url || deep?.linkedinUrls[0] || "";
+    const avatarUrl = deep?.avatarUrl || ol.avatar_url;
+    const emailVerified = email ? await verifyEmailDomain(email) : ol.email_verified;
+
+    pushUniqueLead({
+      ...ol,
+      contact_name: contactName,
+      role_title: roleTitle,
+      phone,
+      email,
+      email_verified: emailVerified,
+      linkedin_url: linkedinUrl,
+      avatar_url: avatarUrl,
+      score: phone && email ? "hot" : phone || email ? "warm" : "cold",
+      enrichment_data: {
+        allPhonesFound: Array.from(new Set([ol.phone, ...(deep?.phones || [])].filter(Boolean))),
+        allEmailsFound: Array.from(new Set([ol.email, ...(deep?.emails || [])].filter(Boolean))),
+        providers: Array.from(sourcesUsed),
+      },
+    });
+  }
+
+  // Build leads directly from deep-crawled web search results
+  for (const hit of webCompanyHits) {
+    const d = getDomainFromUrl(hit.url);
+    const deep = d ? crawledMap.get(d) : undefined;
+    const textBlob = `${hit.title}\n${hit.description}\n${(hit.markdown || "").slice(0, 2500)}`;
+    const phones = Array.from(new Set([...(deep?.phones || []), ...extractPublicPhones(textBlob)]));
+    const emails = rankEmails(Array.from(new Set([...(deep?.emails || []), ...extractPublicEmails(textBlob)])));
+    const linkedins = Array.from(new Set([...(deep?.linkedinUrls || []), ...extractLinkedInUrls(textBlob)]));
+
+    if (phones.length === 0 && emails.length === 0 && !deep) continue;
+
+    const email = emails[0] || "";
+    const emailVerified = email ? await verifyEmailDomain(email) : false;
+    const companyName = deep?.companyName || hit.title.split(/[|\-–—]/)[0].trim() || d;
+
+    pushUniqueLead({
+      company_name: companyName.slice(0, 90),
+      contact_name: deep?.decisionMakers[0]?.name || "",
+      role_title: deep?.decisionMakers[0]?.role || "Founder / Director / HR",
+      industry: coreQuery,
+      location,
+      phone: phones[0] || "",
+      email,
+      email_verified: emailVerified,
+      website: deep?.website || hit.url,
+      linkedin_url: linkedins[0] || "",
+      avatar_url: deep?.avatarUrl || pickSafeAvatarUrl(hit.url, hit.metadata),
+      source_url: hit.url,
+      score: phones[0] && email ? "hot" : "warm",
+      notes: hit.description.slice(0, 220) || "Extracted from public company website & contact pages.",
+      source: hit.sourceEngine === "firecrawl" ? "firecrawl_web" : "web_crawler",
+      enrichment_data: {
+        allPhonesFound: phones,
+        allEmailsFound: emails,
+        allLinkedInFound: linkedins,
+        providers: Array.from(sourcesUsed),
+      },
+    });
+  }
+
+  // Merge or append public LinkedIn decision-maker profiles (matches company if domain/name overlaps, or adds with LinkedIn link)
+  for (const li of linkedinHits) {
+    const parsed = parseLinkedInSnippetTitle(li.title, li.description);
+    if (!parsed.contact_name) continue;
+    const textBlob = `${li.title}\n${li.description}\n${(li.markdown || "").slice(0, 1500)}`;
+    const snippetEmails = extractPublicEmails(textBlob);
+    const snippetPhones = extractPublicPhones(textBlob);
+
+    // Check if this LinkedIn decision maker matches one of our already-discovered companies
+    const existing = parsed.company_name
+      ? finalLeads.find((fl) =>
+          fl.company_name.toLowerCase().includes(parsed.company_name.toLowerCase()) ||
+          parsed.company_name.toLowerCase().includes(fl.company_name.toLowerCase())
+        )
+      : undefined;
+
+    if (existing) {
+      if (!existing.contact_name) existing.contact_name = parsed.contact_name;
+      if (parsed.role_title) existing.role_title = parsed.role_title;
+      if (!existing.linkedin_url) existing.linkedin_url = li.url.split("?")[0];
+      if (!existing.email && snippetEmails[0]) {
+        existing.email = snippetEmails[0];
+        existing.email_verified = await verifyEmailDomain(snippetEmails[0]);
+      }
+      if (!existing.phone && snippetPhones[0]) existing.phone = snippetPhones[0];
+      continue;
+    }
+
+    // Try finding the person's company website via quick web search if company_name was parsed
+    let matchedCompanyDeep: DeepCrawlResult | null = null;
+    if (parsed.company_name && finalLeads.length < 10) {
+      const compHits = await searchDuckDuckGoHtml(`"${parsed.company_name}" ${location} official website contact`, 2);
+      const firstSite = compHits.find((c) => !/linkedin\.com|facebook\.com|instagram\.com/i.test(c.url));
+      if (firstSite) {
+        matchedCompanyDeep = await crawlCompanySiteDeep(firstSite.url);
+      }
+    }
+
+    const email = snippetEmails[0] || matchedCompanyDeep?.emails[0] || "";
+    const phone = snippetPhones[0] || matchedCompanyDeep?.phones[0] || "";
+    const emailVerified = email ? await verifyEmailDomain(email) : false;
+
+    pushUniqueLead({
+      company_name: parsed.company_name || `${parsed.contact_name} (${parsed.role_title || "Decision Maker"})`,
+      contact_name: parsed.contact_name,
+      role_title: parsed.role_title || "Decision Maker",
+      industry: coreQuery,
+      location,
+      phone,
+      email,
+      email_verified: emailVerified,
+      website: matchedCompanyDeep?.website || "",
+      linkedin_url: li.url.split("?")[0],
+      avatar_url: matchedCompanyDeep?.avatarUrl || "",
+      source_url: li.url.split("?")[0],
+      score: phone || email ? "hot" : "warm",
+      notes: li.description.slice(0, 220) || "Public LinkedIn decision-maker match.",
+      source: li.sourceEngine === "firecrawl" ? "firecrawl_linkedin" : "public_linkedin",
+      enrichment_data: {
+        allPhonesFound: matchedCompanyDeep?.phones || snippetPhones,
+        allEmailsFound: matchedCompanyDeep?.emails || snippetEmails,
+        providers: Array.from(sourcesUsed),
+      },
+    });
+  }
+
+  // Sort leads with real phone & verified email first
+  finalLeads.sort((a, b) => {
+    const scoreA = (a.phone ? 4 : 0) + (a.email ? 3 : 0) + (a.contact_name ? 2 : 0) + (a.linkedin_url ? 1 : 0);
+    const scoreB = (b.phone ? 4 : 0) + (b.email ? 3 : 0) + (b.contact_name ? 2 : 0) + (b.linkedin_url ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  if (finalLeads.length > 0) {
+    return {
+      leads: finalLeads.slice(0, 12),
+      mode: Array.from(sourcesUsed).join("+") || status.mode,
+      sourcesUsed: Array.from(sourcesUsed),
+    };
+  }
+
+  // Final AI-only ICP fallback only if all live search engines returned 0 results
+  const aiConfig = await getActiveAISettingsForChannel(null);
+  if (!aiConfig?.apiKey) {
+    throw new Error("No web search results found and AI fallback is not configured.");
+  }
+
   const raw = await generateAICompletion(
     aiConfig,
     [
       {
         role: "system",
-        content: `You are a B2B sales research assistant. Based on the user's ICP and target decision-makers (${targetRoles}), return ONLY valid JSON listing 5 target buyer profiles. Do NOT invent real phone numbers or emails (leave phone and email empty).
+        content: `You are a B2B sales research assistant. Live search returned no matches for this exact query. Return ONLY valid JSON listing 5 realistic target buyer profiles for (${targetRoles}) — do NOT invent phone numbers or emails.
 {
   "leads": [
     {
-      "company_name": "Target Company Profile Name",
+      "company_name": "Target Company Type / Example",
       "contact_name": "",
-      "role_title": "Founder / Managing Director / HR Manager / etc.",
+      "role_title": "Founder / Managing Director / HR Manager",
       "industry": "Industry",
       "location": "City, Country",
-      "score": "hot",
-      "notes": "Why this buyer profile is a strong match and what to search on LinkedIn/Google to get their verified contact"
+      "score": "warm",
+      "notes": "Why this buyer matches and suggested search term"
     }
   ]
 }`,
       },
       {
         role: "user",
-        content: `ICP: ${JSON.stringify(params.icpSummary)}\nTarget Query: ${coreQuery}\nLocation: ${location}\nTarget Decision-Makers: ${targetRoles}`,
+        content: `ICP: ${JSON.stringify(params.icpSummary)}\nQuery: ${coreQuery}\nLocation: ${location}\nTarget Roles: ${targetRoles}`,
       },
     ],
-    { jsonMode: true, timeoutMs: 40_000 }
+    { jsonMode: true, timeoutMs: 35_000 }
   );
 
   const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
-  const suggested = Array.isArray(parsed?.leads) ? parsed.leads.slice(0, 8) : [];
+  const suggested = Array.isArray(parsed?.leads) ? parsed.leads.slice(0, 6) : [];
 
   return {
-    mode: "ai_only",
+    mode: "ai_icp_fallback",
+    sourcesUsed: ["ai_icp"],
     leads: suggested
       .filter((l: any) => l?.company_name)
       .map((l: any) => ({
         company_name: String(l.company_name).trim(),
-        contact_name: String(l.contact_name || "").trim(),
+        contact_name: "",
         role_title: String(l.role_title || "").trim(),
-        industry: String(l.industry || "").trim(),
+        industry: String(l.industry || coreQuery).trim(),
         location: String(l.location || location).trim(),
         phone: "",
         email: "",
@@ -518,14 +1056,14 @@ ${JSON.stringify(enrichedEvidence, null, 2)}`,
         linkedin_url: "",
         avatar_url: "",
         source_url: "",
-        score: ["hot", "warm", "cold"].includes(l.score) ? l.score : "warm",
+        score: "warm",
         notes: String(l.notes || "").trim(),
         source: "ai_discovery",
       })),
   };
 }
 
-// ─── Single-Lead Deep Enrichment (Website + Public LinkedIn + Email MX) ─────
+// ─── Single-Lead Deep Enrichment (Website + Contact Pages + LinkedIn + OSM) ─
 export async function enrichSingleLead(lead: {
   company_name: string;
   contact_name?: string;
@@ -538,68 +1076,62 @@ export async function enrichSingleLead(lead: {
   avatar_url?: string;
   source_url?: string;
 }): Promise<Partial<EnrichedLeadCandidate> & { enrichment_data: Record<string, any> }> {
-  const status = getEnrichmentStatus();
   const foundEmails = new Set<string>();
   const foundPhones = new Set<string>();
   const foundLinkedIn = new Set<string>();
   let website = (lead.website || "").trim();
   let avatarUrl = (lead.avatar_url || "").trim();
   let sourceUrl = (lead.source_url || "").trim();
-  let evidenceText = "";
-
-  // 1. Scrape existing website directly if provided
-  if (website) {
-    const scraped = await scrapePageWithFirecrawl(website);
-    if (scraped) {
-      evidenceText += `\n[Homepage ${website}]\n${scraped.markdown.slice(0, 4500)}`;
-      extractPublicEmails(scraped.markdown).forEach((e) => foundEmails.add(e));
-      extractPublicPhones(scraped.markdown).forEach((p) => foundPhones.add(p));
-      extractLinkedInUrls(scraped.markdown).forEach((l) => foundLinkedIn.add(l));
-      if (!avatarUrl) avatarUrl = pickSafeAvatarUrl(website, scraped.metadata);
-      sourceUrl = sourceUrl || website;
-
-      // Also check common /contact and /about pages if phone or email is still missing
-      if (foundEmails.size === 0 || foundPhones.size === 0) {
-        const origin = website.startsWith("http") ? new URL(website).origin : `https://${website}`;
-        const contactRes = await scrapePageWithFirecrawl(`${origin}/contact`);
-        if (contactRes) {
-          evidenceText += `\n[Contact Page]\n${contactRes.markdown.slice(0, 3000)}`;
-          extractPublicEmails(contactRes.markdown).forEach((e) => foundEmails.add(e));
-          extractPublicPhones(contactRes.markdown).forEach((p) => foundPhones.add(p));
-          extractLinkedInUrls(contactRes.markdown).forEach((l) => foundLinkedIn.add(l));
-        }
-      }
-    }
-  }
-
-  // 2. Search web & public LinkedIn for decision-makers (Founder, Director, HR, CEO)
-  if (status.mode !== "ai_only") {
-    const loc = lead.location || "";
-    const roleHint = lead.role_title || '"Founder" OR "Director" OR "HR" OR "CEO"';
-    const [webHits, liHits] = await Promise.all([
-      searchWebLeads(`"${lead.company_name}" ${loc} contact email phone whatsapp`, 4),
-      searchWebLeads(`site:linkedin.com/in "${lead.company_name}" (${roleHint})`, 4),
-    ]);
-
-    for (const hit of [...webHits, ...liHits]) {
-      const chunk = `${hit.title}\n${hit.description}\n${(hit.markdown || "").slice(0, 1800)}`;
-      evidenceText += `\n[Search ${hit.url}]\n${chunk.slice(0, 1500)}`;
-      extractPublicEmails(chunk).forEach((e) => foundEmails.add(e));
-      extractPublicPhones(chunk).forEach((p) => foundPhones.add(p));
-      extractLinkedInUrls(`${hit.url}\n${chunk}`).forEach((l) => foundLinkedIn.add(l));
-      if (!website && !/linkedin\.com/i.test(hit.url) && !/facebook\.com|instagram\.com|twitter\.com|x\.com/i.test(hit.url)) {
-        website = hit.url;
-      }
-      if (!avatarUrl && hit.metadata) {
-        avatarUrl = pickSafeAvatarUrl(hit.url, hit.metadata);
-      }
-      if (!sourceUrl) sourceUrl = hit.url;
-    }
-  }
-
-  // 3. Use Gemini to pick the best decision-maker & verified contact from evidence
   let contactName = (lead.contact_name || "").trim();
   let roleTitle = (lead.role_title || "").trim();
+  let evidenceText = "";
+
+  // 1. If website is missing, search the web & OSM first to find the company's official website & LinkedIn
+  const loc = lead.location || "";
+  const roleHint = lead.role_title || '"Founder" OR "Director" OR "HR" OR "CEO"';
+  const [webHits, liHits] = await Promise.all([
+    searchWebLeads(`"${lead.company_name}" ${loc} official website contact email phone`, 4),
+    searchWebLeads(`site:linkedin.com/in "${lead.company_name}" (${roleHint})`, 4),
+  ]);
+
+  for (const hit of webHits) {
+    if (!website && !/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com/i.test(hit.url)) {
+      website = hit.url;
+    }
+    const chunk = `${hit.title}\n${hit.description}\n${(hit.markdown || "").slice(0, 1800)}`;
+    evidenceText += `\n[Web ${hit.url}]\n${chunk}`;
+    extractPublicEmails(chunk).forEach((e) => foundEmails.add(e));
+    extractPublicPhones(chunk).forEach((p) => foundPhones.add(p));
+    extractLinkedInUrls(`${hit.url}\n${chunk}`).forEach((l) => foundLinkedIn.add(l));
+    if (!sourceUrl) sourceUrl = hit.url;
+  }
+
+  for (const li of liHits) {
+    foundLinkedIn.add(li.url.split("?")[0]);
+    const parsed = parseLinkedInSnippetTitle(li.title, li.description);
+    if (!contactName && parsed.contact_name) contactName = parsed.contact_name;
+    if ((!roleTitle || roleTitle.includes("/")) && parsed.role_title) roleTitle = parsed.role_title;
+    const chunk = `${li.title}\n${li.description}\n${(li.markdown || "").slice(0, 1500)}`;
+    extractPublicEmails(chunk).forEach((e) => foundEmails.add(e));
+    extractPublicPhones(chunk).forEach((p) => foundPhones.add(p));
+  }
+
+  // 2. Deep-crawl the company's website (/ , /contact, /about, /team)
+  if (website) {
+    const deep = await crawlCompanySiteDeep(website);
+    if (deep) {
+      deep.emails.forEach((e) => foundEmails.add(e));
+      deep.phones.forEach((p) => foundPhones.add(p));
+      deep.linkedinUrls.forEach((l) => foundLinkedIn.add(l));
+      if (!contactName && deep.decisionMakers[0]?.name) contactName = deep.decisionMakers[0].name;
+      if (!roleTitle && deep.decisionMakers[0]?.role) roleTitle = deep.decisionMakers[0].role;
+      if (!avatarUrl && deep.avatarUrl) avatarUrl = deep.avatarUrl;
+      if (!sourceUrl) sourceUrl = deep.website;
+      evidenceText += `\n[Site Crawl]\n${deep.textSnippet}`;
+    }
+  }
+
+  // 3. Optional AI cleanup on extracted evidence (strictly forbidden from inventing numbers/emails)
   let email = (lead.email || "").trim().toLowerCase();
   let phone = (lead.phone || "").trim();
   let linkedinUrl = (lead.linkedin_url || "").trim();
@@ -613,7 +1145,7 @@ export async function enrichSingleLead(lead: {
           [
             {
               role: "system",
-              content: `Extract the top decision-maker (Founder, CEO, Managing Director, Director, or HR Manager) and public contact details strictly from the provided evidence. NEVER invent emails or phone numbers. Return ONLY JSON:
+              content: `Extract the best decision-maker (Founder, CEO, Director, or HR Manager) and verified contact details strictly from the lists and text below. NEVER invent emails or phones. Return ONLY JSON:
 {
   "contact_name": "",
   "role_title": "",
@@ -624,10 +1156,10 @@ export async function enrichSingleLead(lead: {
             },
             {
               role: "user",
-              content: `Company: ${lead.company_name}\nExisting emails found: ${Array.from(foundEmails).join(", ")}\nExisting phones found: ${Array.from(foundPhones).join(", ")}\nLinkedIn URLs found: ${Array.from(foundLinkedIn).join(", ")}\n\nEvidence:\n${evidenceText.slice(0, 7000)}`,
+              content: `Company: ${lead.company_name}\nEmails extracted: ${Array.from(foundEmails).join(", ")}\nPhones extracted: ${Array.from(foundPhones).join(", ")}\nLinkedIn extracted: ${Array.from(foundLinkedIn).join(", ")}\n\nEvidence:\n${evidenceText.slice(0, 6000)}`,
             },
           ],
-          { jsonMode: true, timeoutMs: 30_000 }
+          { jsonMode: true, timeoutMs: 25_000 }
         );
         const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
         const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
@@ -644,13 +1176,11 @@ export async function enrichSingleLead(lead: {
         }
         if (!linkedinUrl && parsed.linkedin_url) linkedinUrl = String(parsed.linkedin_url).trim();
       }
-    } catch (err: any) {
-      console.warn("[LeadEnrich] Gemini merge skipped:", err?.message);
-    }
+    } catch {}
   }
 
-  // Fallback directly to extracted sets
-  if (!email && foundEmails.size > 0) email = Array.from(foundEmails)[0];
+  const rankedEmails = rankEmails(Array.from(foundEmails));
+  if (!email && rankedEmails.length > 0) email = rankedEmails[0];
   if (!phone && foundPhones.size > 0) phone = Array.from(foundPhones)[0];
   if (!linkedinUrl && foundLinkedIn.size > 0) linkedinUrl = Array.from(foundLinkedIn)[0];
   if (!avatarUrl && website) avatarUrl = pickSafeAvatarUrl(website);
@@ -669,8 +1199,7 @@ export async function enrichSingleLead(lead: {
     source_url: sourceUrl,
     enrichment_data: {
       enrichedAt: new Date().toISOString(),
-      provider: status.mode,
-      allEmailsFound: Array.from(foundEmails),
+      allEmailsFound: rankedEmails,
       allPhonesFound: Array.from(foundPhones),
       allLinkedInFound: Array.from(foundLinkedIn),
     },

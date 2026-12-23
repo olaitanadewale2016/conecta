@@ -7,11 +7,13 @@ import { scrapeUrl } from "../services/training.service";
 import { storage } from "../storage";
 import { WhatsAppApiService } from "../services/whatsapp-api";
 import {
+  crawlCompanySiteDeep,
   discoverEnrichedLeads,
   enrichSingleLead,
   getEnrichmentStatus,
   verifyEmailDomain,
 } from "../services/lead-enrichment.service";
+import ExcelJS from "exceljs";
 import crypto from "crypto";
 
 function getSessionUser(req: Request): { id: string; role: string; createdBy?: string | null; email?: string; firstName?: string; lastName?: string } | null {
@@ -266,7 +268,12 @@ export function registerLeadAgentRoutes(app: Express) {
       if (websiteUrl) {
         try {
           const normalized = websiteUrl.startsWith("http") ? websiteUrl : `https://${websiteUrl}`;
-          siteContent = (await scrapeUrl(normalized)).slice(0, 3500);
+          const deep = await crawlCompanySiteDeep(normalized);
+          if (deep?.textSnippet) {
+            siteContent = deep.textSnippet.slice(0, 4500);
+          } else {
+            siteContent = (await scrapeUrl(normalized)).slice(0, 3500);
+          }
         } catch (err: any) {
           console.warn("[LeadAgent] Website scrape skipped:", err?.message);
         }
@@ -350,7 +357,7 @@ export function registerLeadAgentRoutes(app: Express) {
       ).trim();
       const icp = profile.icp_summary || {};
 
-      const { leads: discovered, mode } = await discoverEnrichedLeads({
+      const { leads: discovered, mode, sourcesUsed } = await discoverEnrichedLeads({
         query,
         location,
         targetRoles,
@@ -391,7 +398,7 @@ export function registerLeadAgentRoutes(app: Express) {
         inserted.push(r.rows[0]);
       }
 
-      return res.json({ success: true, mode, data: inserted });
+      return res.json({ success: true, mode, sourcesUsed, data: inserted });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Lead discovery failed" });
     }
@@ -460,6 +467,249 @@ export function registerLeadAgentRoutes(app: Express) {
       return res.json({ success: true, data: updated.rows[0] });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Enrichment failed" });
+    }
+  });
+
+  // ─── Export Leads (CSV or Excel XLSX) ──────────────────────────────────
+  app.get("/api/lead-agent/leads/export", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const format = String(req.query.format || "csv").toLowerCase();
+      const rows = (
+        await pool.query(
+          `SELECT * FROM b2b_leads WHERE user_id = $1 ORDER BY created_at DESC LIMIT 2000`,
+          [ownerId]
+        )
+      ).rows;
+
+      const columns = [
+        { header: "Company Name", key: "company_name", width: 28 },
+        { header: "Contact Name", key: "contact_name", width: 22 },
+        { header: "Role / Title", key: "role_title", width: 22 },
+        { header: "Industry", key: "industry", width: 18 },
+        { header: "Location", key: "location", width: 22 },
+        { header: "WhatsApp / Mobile", key: "phone", width: 18 },
+        { header: "Email", key: "email", width: 28 },
+        { header: "Email MX Verified", key: "email_verified", width: 16 },
+        { header: "Website", key: "website", width: 30 },
+        { header: "LinkedIn URL", key: "linkedin_url", width: 34 },
+        { header: "Score", key: "score", width: 10 },
+        { header: "Status", key: "status", width: 16 },
+        { header: "Source", key: "source", width: 18 },
+        { header: "Notes", key: "notes", width: 40 },
+        { header: "Created At", key: "created_at", width: 22 },
+      ];
+
+      if (format === "xlsx" || format === "excel") {
+        const workbook = new ExcelJS.Workbook();
+        const sheet = workbook.addWorksheet("B2B Leads");
+        sheet.columns = columns;
+        sheet.getRow(1).font = { bold: true };
+        for (const r of rows) {
+          sheet.addRow({
+            company_name: r.company_name || "",
+            contact_name: r.contact_name || "",
+            role_title: r.role_title || "",
+            industry: r.industry || "",
+            location: r.location || "",
+            phone: r.phone || "",
+            email: r.email || "",
+            email_verified: r.email_verified ? "Yes" : "No",
+            website: r.website || "",
+            linkedin_url: r.linkedin_url || "",
+            score: r.score || "warm",
+            status: r.status || "new",
+            source: r.source || "",
+            notes: r.notes || "",
+            created_at: r.created_at ? new Date(r.created_at).toISOString() : "",
+          });
+        }
+        const buffer = await workbook.xlsx.writeBuffer();
+        res.setHeader(
+          "Content-Type",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        res.setHeader("Content-Disposition", `attachment; filename="conecta-b2b-leads.xlsx"`);
+        return res.send(Buffer.from(buffer));
+      }
+
+      const escapeCsv = (val: any) => {
+        const s = String(val ?? "");
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const lines = [
+        columns.map((c) => escapeCsv(c.header)).join(","),
+        ...rows.map((r) =>
+          columns
+            .map((c) => {
+              if (c.key === "email_verified") return escapeCsv(r.email_verified ? "Yes" : "No");
+              if (c.key === "created_at") {
+                return escapeCsv(r.created_at ? new Date(r.created_at).toISOString() : "");
+              }
+              return escapeCsv(r[c.key]);
+            })
+            .join(",")
+        ),
+      ];
+      // Include UTF-8 BOM so Excel opens international/Unicode characters cleanly
+      const csvBody = "\uFEFF" + lines.join("\r\n");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="conecta-b2b-leads.csv"`);
+      return res.send(csvBody);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Export failed" });
+    }
+  });
+
+  // ─── Bulk Enrich Missing Leads ──────────────────────────────────────────
+  app.post("/api/lead-agent/leads/enrich-all", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const entitlement = await isPaidUser(user);
+      if (!entitlement.allowed) {
+        return res.status(403).json({ success: false, upgradeRequired: true, error: "Paid plan required." });
+      }
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const pending = (
+        await pool.query(
+          `SELECT * FROM b2b_leads
+           WHERE user_id = $1 AND (COALESCE(phone, '') = '' OR COALESCE(email, '') = '')
+           ORDER BY created_at DESC LIMIT 8`,
+          [ownerId]
+        )
+      ).rows;
+
+      let enrichedCount = 0;
+      for (const lead of pending) {
+        try {
+          const enriched = await enrichSingleLead({
+            company_name: lead.company_name,
+            contact_name: lead.contact_name,
+            role_title: lead.role_title,
+            location: lead.location,
+            website: lead.website,
+            phone: lead.phone,
+            email: lead.email,
+            linkedin_url: lead.linkedin_url,
+            avatar_url: lead.avatar_url,
+            source_url: lead.source_url,
+          });
+          await pool.query(
+            `UPDATE b2b_leads
+             SET contact_name = COALESCE(NULLIF($1, ''), contact_name),
+                 role_title = COALESCE(NULLIF($2, ''), role_title),
+                 email = COALESCE(NULLIF($3, ''), email),
+                 email_verified = $4,
+                 phone = COALESCE(NULLIF($5, ''), phone),
+                 website = COALESCE(NULLIF($6, ''), website),
+                 linkedin_url = COALESCE(NULLIF($7, ''), linkedin_url),
+                 avatar_url = COALESCE(NULLIF($8, ''), avatar_url),
+                 source_url = COALESCE(NULLIF($9, ''), source_url),
+                 enrichment_data = $10::jsonb,
+                 updated_at = NOW()
+             WHERE id = $11 AND user_id = $12`,
+            [
+              enriched.contact_name || "",
+              enriched.role_title || "",
+              enriched.email || "",
+              Boolean(enriched.email_verified ?? lead.email_verified),
+              enriched.phone || "",
+              enriched.website || "",
+              enriched.linkedin_url || "",
+              enriched.avatar_url || "",
+              enriched.source_url || "",
+              JSON.stringify(enriched.enrichment_data || {}),
+              lead.id,
+              ownerId,
+            ]
+          );
+          if (enriched.phone || enriched.email) enrichedCount++;
+        } catch {}
+      }
+
+      return res.json({
+        success: true,
+        processed: pending.length,
+        enriched: enrichedCount,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Bulk enrich failed" });
+    }
+  });
+
+  // ─── Push Leads to Conecta WhatsApp Contacts ────────────────────────────
+  app.post("/api/lead-agent/leads/import-to-contacts", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const channel =
+        (await storage.getActiveChannelByUserId(ownerId)) ||
+        (await storage.getChannelsByUserId(ownerId))[0];
+      if (!channel) {
+        return res.status(400).json({
+          success: false,
+          error: "Connect a WhatsApp channel in Settings first before importing contacts.",
+        });
+      }
+
+      const leadIds: number[] = Array.isArray(req.body?.leadIds) ? req.body.leadIds : [];
+      const rows = (
+        leadIds.length > 0
+          ? await pool.query(
+              `SELECT * FROM b2b_leads WHERE user_id = $1 AND id = ANY($2::int[])`,
+              [ownerId, leadIds]
+            )
+          : await pool.query(
+              `SELECT * FROM b2b_leads WHERE user_id = $1 AND COALESCE(phone, '') <> ''`,
+              [ownerId]
+            )
+      ).rows;
+
+      let imported = 0;
+      let skipped = 0;
+      for (const l of rows) {
+        const cleanPhone = String(l.phone || "").replace(/\D/g, "");
+        if (cleanPhone.length < 10) {
+          skipped++;
+          continue;
+        }
+        const existing = await pool.query(
+          `SELECT id FROM contacts WHERE channel_id = $1 AND regexp_replace(phone, '\\D', '', 'g') LIKE $2 LIMIT 1`,
+          [channel.id, `%${cleanPhone.slice(-10)}`]
+        );
+        if (existing.rows.length > 0) {
+          skipped++;
+          continue;
+        }
+        const displayName = l.contact_name
+          ? `${l.contact_name} (${l.company_name})`
+          : l.company_name;
+        await pool.query(
+          `INSERT INTO contacts (channel_id, name, phone, email, tags, groups, status, source, created_by)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'active', 'lead_agent', $7)`,
+          [
+            channel.id,
+            displayName,
+            cleanPhone,
+            l.email || null,
+            JSON.stringify(["ai-lead-agent", l.score || "warm"].filter(Boolean)),
+            JSON.stringify(["B2B Leads"]),
+            ownerId,
+          ]
+        );
+        imported++;
+      }
+
+      return res.json({ success: true, imported, skipped });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Import to contacts failed" });
     }
   });
 

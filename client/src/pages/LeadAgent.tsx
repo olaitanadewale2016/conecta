@@ -45,6 +45,11 @@ import {
   Mail,
   Linkedin,
   Search,
+  Download,
+  FileSpreadsheet,
+  UserPlus,
+  Pencil,
+  RefreshCw,
 } from "lucide-react";
 
 export default function LeadAgent() {
@@ -53,10 +58,13 @@ export default function LeadAgent() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("icp");
   const [showAddLead, setShowAddLead] = useState(false);
+  const [editingLead, setEditingLead] = useState<any | null>(null);
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverLocation, setDiscoverLocation] = useState("Lagos, Nigeria");
   const [targetRoles, setTargetRoles] = useState("Founder, CEO, Director, HR Manager");
   const [enrichingLeadId, setEnrichingLeadId] = useState<number | null>(null);
+  const [leadSearch, setLeadSearch] = useState("");
+  const [leadFilter, setLeadFilter] = useState<"all" | "has_phone" | "has_email" | "hot" | "contacted" | "booked">("all");
 
   const [profileForm, setProfileForm] = useState({
     business_name: "",
@@ -172,13 +180,13 @@ export default function LeadAgent() {
       return json;
     },
     onSuccess: (json) => {
-      const count = json?.data?.length || 0;
-      const isLive = json?.mode === "firecrawl" || json?.mode === "searxng";
+      const data = json?.data || [];
+      const withPhone = data.filter((l: any) => l.phone).length;
+      const withEmail = data.filter((l: any) => l.email).length;
+      const sources = Array.isArray(json?.sourcesUsed) ? json.sourcesUsed.join(", ") : json?.mode;
       toast({
-        title: isLive ? "Web & LinkedIn leads found!" : "Target profiles added",
-        description: isLive
-          ? `Found ${count} decision-maker leads with public contact details.`
-          : `Added ${count} B2B profiles. Add FIRECRAWL_API_KEYS on Render for live web & LinkedIn extraction.`,
+        title: `Found ${data.length} B2B leads`,
+        description: `${withPhone} with phone/WhatsApp • ${withEmail} with email (${sources || "live web"})`,
       });
       setDiscoverQuery("");
       queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
@@ -276,6 +284,62 @@ export default function LeadAgent() {
       toast({ title: "Could not send", description: err.message, variant: "destructive" }),
   });
 
+  const updateLeadMutation = useMutation({
+    mutationFn: async (payload: any) => {
+      const res = await apiRequest("PUT", `/api/lead-agent/leads/${payload.id}`, payload);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to update lead");
+      return json;
+    },
+    onSuccess: () => {
+      toast({ title: "Lead updated" });
+      setEditingLead(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+    },
+    onError: (err: any) =>
+      toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const bulkEnrichMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/lead-agent/leads/enrich-all", {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Bulk enrichment failed");
+      return json;
+    },
+    onSuccess: (json) => {
+      toast({
+        title: "Bulk enrichment finished",
+        description: `Checked ${json?.processed || 0} leads and found new details for ${json?.enriched || 0}.`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+    },
+    onError: (err: any) =>
+      toast({ title: "Bulk enrich failed", description: err.message, variant: "destructive" }),
+  });
+
+  const importContactsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/lead-agent/leads/import-to-contacts", {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Import failed");
+      return json;
+    },
+    onSuccess: (json) => {
+      toast({
+        title: "Synced to WhatsApp Contacts",
+        description: `Imported ${json?.imported || 0} new contacts (${json?.skipped || 0} skipped/already saved).`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/contacts"] });
+    },
+    onError: (err: any) =>
+      toast({ title: "Import failed", description: err.message, variant: "destructive" }),
+  });
+
+  const handleExportLeads = (format: "csv" | "xlsx") => {
+    window.open(`/api/lead-agent/leads/export?format=${format}`, "_blank");
+  };
+
   const deleteLeadMutation = useMutation({
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/lead-agent/leads/${id}`);
@@ -343,7 +407,23 @@ export default function LeadAgent() {
 
   const icp = profile?.icp_summary || {};
   const contactedCount = leads.filter((l) => ["contacted", "follow_up_sent", "replied", "booked"].includes(l.status)).length;
+  const withPhoneCount = leads.filter((l) => Boolean(l.phone)).length;
+  const withEmailCount = leads.filter((l) => Boolean(l.email)).length;
   const bookedCount = bookings.filter((b) => b.status === "scheduled" || b.status === "completed").length;
+
+  const filteredLeads = leads.filter((l) => {
+    if (leadFilter === "has_phone" && !l.phone) return false;
+    if (leadFilter === "has_email" && !l.email) return false;
+    if (leadFilter === "hot" && l.score !== "hot") return false;
+    if (leadFilter === "contacted" && !["contacted", "follow_up_sent", "replied"].includes(l.status)) return false;
+    if (leadFilter === "booked" && l.status !== "booked") return false;
+
+    const q = leadSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [l.company_name, l.contact_name, l.role_title, l.industry, l.location, l.phone, l.email]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
 
   return (
     <div className="flex-1 min-h-screen min-w-0 max-w-full overflow-x-hidden dots-bg">
@@ -359,11 +439,14 @@ export default function LeadAgent() {
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Total B2B Leads</p>
               <p className="text-2xl font-bold mt-1">{leads.length}</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {withPhoneCount} phone • {withEmailCount} email
+              </p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Contacted</p>
+              <p className="text-xs text-muted-foreground">Outreach Sent</p>
               <p className="text-2xl font-bold mt-1 text-blue-600">{contactedCount}</p>
             </CardContent>
           </Card>
@@ -511,24 +594,68 @@ export default function LeadAgent() {
             <Card>
               <CardContent className="p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">Lead Discovery Source:</span>
-                    <Badge
-                      variant={enrichment?.firecrawlConfigured || enrichment?.searxngConfigured ? "default" : "secondary"}
-                      className="text-[10px]"
-                    >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">Discovery Sources:</span>
+                    <Badge variant="default" className="text-[10px]">
                       {enrichment?.firecrawlConfigured
-                        ? "Live Web + LinkedIn (Firecrawl)"
-                        : enrichment?.searxngConfigured
-                        ? "Live Web + LinkedIn (SearXNG)"
-                        : "AI ICP Mode (add FIRECRAWL_API_KEYS for live web)"}
+                        ? "Firecrawl Cloud + Business Directory + Multi-Page Crawler + LinkedIn"
+                        : "Business Directory + Multi-Page Crawler + DuckDuckGo + LinkedIn"}
                     </Badge>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={leads.length === 0 || bulkEnrichMutation.isPending}
+                      onClick={() => bulkEnrichMutation.mutate()}
+                      className="h-7 text-xs gap-1"
+                    >
+                      {bulkEnrichMutation.isPending ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      Enrich Missing
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={withPhoneCount === 0 || importContactsMutation.isPending}
+                      onClick={() => importContactsMutation.mutate()}
+                      className="h-7 text-xs gap-1"
+                    >
+                      {importContactsMutation.isPending ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <UserPlus className="w-3 h-3" />
+                      )}
+                      Push to Contacts ({withPhoneCount})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={leads.length === 0}
+                      onClick={() => handleExportLeads("csv")}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <Download className="w-3 h-3" /> CSV
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={leads.length === 0}
+                      onClick={() => handleExportLeads("xlsx")}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <FileSpreadsheet className="w-3 h-3" /> Excel
+                    </Button>
+                  </div>
                 </div>
+
                 <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center">
                   <Input
                     className="flex-1"
-                    placeholder='e.g. "Private schools, hotels or fintech startups"'
+                    placeholder='e.g. "Hotels, private schools, clinics or tech agencies"'
                     value={discoverQuery}
                     onChange={(e) => setDiscoverQuery(e.target.value)}
                   />
@@ -560,19 +687,59 @@ export default function LeadAgent() {
                     <Plus className="w-4 h-4" /> Add Lead
                   </Button>
                 </div>
+
+                {leads.length > 0 && (
+                  <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t items-stretch sm:items-center justify-between">
+                    <Input
+                      className="sm:max-w-xs h-8 text-xs"
+                      placeholder="Filter leads by name, company, phone or email..."
+                      value={leadSearch}
+                      onChange={(e) => setLeadSearch(e.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ["all", `All (${leads.length})`],
+                          ["has_phone", `Has Phone (${withPhoneCount})`],
+                          ["has_email", `Has Email (${withEmailCount})`],
+                          ["hot", "Hot"],
+                          ["contacted", "Contacted"],
+                          ["booked", "Booked"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <Button
+                          key={key}
+                          size="sm"
+                          variant={leadFilter === key ? "default" : "outline"}
+                          onClick={() => setLeadFilter(key)}
+                          className="h-7 px-2.5 text-[11px]"
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
-            {leads.length === 0 ? (
+            {filteredLeads.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                  No B2B leads yet. Use <strong>Find Target Leads</strong> or click{" "}
-                  <strong>Add Lead</strong> to start outreach.
+                  {leads.length === 0 ? (
+                    <>
+                      No B2B leads yet. Enter an industry like <strong>Hotels</strong>,{" "}
+                      <strong>Schools</strong>, or <strong>Fintech</strong> and click{" "}
+                      <strong>Find Leads</strong>.
+                    </>
+                  ) : (
+                    "No leads match your current filter."
+                  )}
                 </CardContent>
               </Card>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {leads.map((lead) => (
+                {filteredLeads.map((lead) => (
                   <Card key={lead.id}>
                     <CardContent className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
@@ -659,14 +826,26 @@ export default function LeadAgent() {
                             </div>
                           </div>
                         </div>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-destructive shrink-0"
-                          onClick={() => deleteLeadMutation.mutate(lead.id)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-muted-foreground"
+                            onClick={() => setEditingLead({ ...lead })}
+                            title="Edit Lead"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-destructive"
+                            onClick={() => deleteLeadMutation.mutate(lead.id)}
+                            title="Delete Lead"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
                       </div>
 
                       {lead.personalized_message && (
@@ -983,6 +1162,123 @@ export default function LeadAgent() {
               onClick={() => addLeadMutation.mutate()}
             >
               Add Lead
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Lead Modal */}
+      <Dialog open={Boolean(editingLead)} onOpenChange={(open) => !open && setEditingLead(null)}>
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit B2B Lead</DialogTitle>
+            <DialogDescription>
+              Update decision-maker details, WhatsApp mobile, email, or outreach script.
+            </DialogDescription>
+          </DialogHeader>
+          {editingLead && (
+            <div className="space-y-3 py-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>Company Name *</Label>
+                  <Input
+                    value={editingLead.company_name || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, company_name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Contact Name</Label>
+                  <Input
+                    value={editingLead.contact_name || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, contact_name: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>WhatsApp Phone</Label>
+                  <Input
+                    value={editingLead.phone || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, phone: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Role / Title</Label>
+                  <Input
+                    value={editingLead.role_title || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, role_title: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>Email</Label>
+                  <Input
+                    type="email"
+                    value={editingLead.email || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, email: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Score</Label>
+                  <Select
+                    value={editingLead.score || "warm"}
+                    onValueChange={(score) => setEditingLead({ ...editingLead, score })}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="hot">Hot</SelectItem>
+                      <SelectItem value="warm">Warm</SelectItem>
+                      <SelectItem value="cold">Cold</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>Website</Label>
+                  <Input
+                    value={editingLead.website || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, website: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>LinkedIn URL</Label>
+                  <Input
+                    value={editingLead.linkedin_url || ""}
+                    onChange={(e) => setEditingLead({ ...editingLead, linkedin_url: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label>WhatsApp Outreach Message</Label>
+                <Textarea
+                  rows={3}
+                  value={editingLead.personalized_message || ""}
+                  onChange={(e) =>
+                    setEditingLead({ ...editingLead, personalized_message: e.target.value })
+                  }
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Follow-Up Message</Label>
+                <Textarea
+                  rows={2}
+                  value={editingLead.follow_up_message || ""}
+                  onChange={(e) =>
+                    setEditingLead({ ...editingLead, follow_up_message: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingLead(null)}>Cancel</Button>
+            <Button
+              disabled={updateLeadMutation.isPending || !editingLead?.company_name?.trim()}
+              onClick={() => updateLeadMutation.mutate(editingLead)}
+            >
+              Save Changes
             </Button>
           </DialogFooter>
         </DialogContent>
