@@ -341,6 +341,7 @@ Rules:
             data,
           });
           edgeRows.push({
+            id: `e_${created.id.slice(0, 8)}_${prevNodeId}_${nodeId}`,
             automationId: created.id,
             sourceNodeId: prevNodeId,
             targetNodeId: nodeId,
@@ -358,6 +359,7 @@ Rules:
           data: { kind: "end", label: "End" },
         });
         edgeRows.push({
+          id: `e_${created.id.slice(0, 8)}_${prevNodeId}_end`,
           automationId: created.id,
           sourceNodeId: prevNodeId,
           targetNodeId: `end_${created.id.slice(0, 4)}`,
