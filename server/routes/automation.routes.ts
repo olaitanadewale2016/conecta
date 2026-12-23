@@ -366,13 +366,23 @@ Rules:
           animated: true,
         });
 
-        await db.insert(automationNodes).values(nodeRows);
-        await db.insert(automationEdges).values(edgeRows);
+        const insertedNodes = await db
+          .insert(automationNodes)
+          .values(nodeRows)
+          .returning();
+        const insertedEdges = await db
+          .insert(automationEdges)
+          .values(edgeRows)
+          .returning();
 
         return res.status(201).json({
           success: true,
-          data: created,
-          nodeCount: nodeRows.length,
+          data: {
+            ...created,
+            automation_nodes: insertedNodes,
+            automation_edges: insertedEdges,
+          },
+          nodeCount: insertedNodes.length,
         });
       } catch (err: any) {
         console.error("[AI Automation Generate] Error:", err?.message || err);
