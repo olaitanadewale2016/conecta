@@ -783,16 +783,34 @@ export default function LeadAgent() {
                                 .join(" • ")}
                             </p>
                             <div className="mt-1.5 space-y-1 text-xs">
-                              <p className="flex items-center gap-1.5">
+                              <p className="flex flex-wrap items-center gap-1.5">
                                 <Phone className="w-3 h-3 text-muted-foreground shrink-0" />
                                 {lead.phone ? (
                                   <span className="font-medium">{lead.phone}</span>
                                 ) : (
-                                  <span className="text-amber-600">No mobile yet — click Enrich or add manually</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingLead({ ...lead })}
+                                    className="text-amber-600 hover:underline text-left"
+                                  >
+                                    No mobile yet — click Enrich or edit
+                                  </button>
                                 )}
+                                {Array.isArray(lead.enrichment_data?.allPhonesFound) &&
+                                  lead.enrichment_data.allPhonesFound.filter((p: string) => p !== lead.phone).slice(0, 2).map((altPhone: string) => (
+                                    <button
+                                      type="button"
+                                      key={altPhone}
+                                      onClick={() => updateLeadMutation.mutate({ id: lead.id, phone: altPhone })}
+                                      title="Use this phone number as primary"
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground"
+                                    >
+                                      +{altPhone}
+                                    </button>
+                                  ))}
                               </p>
-                              {lead.email && (
-                                <p className="flex items-center gap-1.5">
+                              {lead.email ? (
+                                <p className="flex flex-wrap items-center gap-1.5">
                                   <Mail className="w-3 h-3 text-muted-foreground shrink-0" />
                                   <span className="truncate">{lead.email}</span>
                                   {lead.email_verified && (
@@ -800,6 +818,11 @@ export default function LeadAgent() {
                                       MX verified
                                     </Badge>
                                   )}
+                                </p>
+                              ) : (
+                                <p className="flex items-center gap-1.5 text-muted-foreground">
+                                  <Mail className="w-3 h-3 shrink-0" />
+                                  <span>No email yet — click Enrich</span>
                                 </p>
                               )}
                               <div className="flex flex-wrap items-center gap-3 pt-0.5">

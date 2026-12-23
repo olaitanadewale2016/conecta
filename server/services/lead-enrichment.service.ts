@@ -1,6 +1,12 @@
 import dns from "dns/promises";
 import * as cheerio from "cheerio";
-import { generateAICompletion, getActiveAISettingsForChannel } from "./ai.service";
+import {
+  generateAICompletion,
+  getActiveAISettingsForChannel,
+  getOrderedGeminiKeysForAttempt,
+  markGeminiKeyFailure,
+  markGeminiKeySuccess,
+} from "./ai.service";
 
 export interface EnrichedLeadCandidate {
   company_name: string;
@@ -227,16 +233,37 @@ export function rankEmails(emails: string[]): string[] {
   });
 }
 
+const VALID_TWO_PLUS_TLD = /^[a-z]{2,8}$/;
+const KNOWN_LONGER_TLDS = new Set([
+  "agency", "associates", "builders", "business", "capital", "careers", "center",
+  "charity", "clinic", "cloud", "club", "coffee", "college", "company", "consulting",
+  "dental", "design", "digital", "direct", "doctors", "education", "email", "energy",
+  "engineer", "estate", "events", "expert", "finance", "financial", "fitness",
+  "foundation", "global", "group", "health", "healthcare", "holdings", "hospital",
+  "hotels", "houses", "industries", "institute", "insurance", "international",
+  "investments", "kitchen", "legal", "limited", "logistics", "management",
+  "marketing", "media", "medical", "network", "online", "partners", "pharmacy",
+  "properties", "property", "realty", "rentals", "repair", "restaurant", "school",
+  "schools", "security", "services", "shopping", "software", "solutions", "store",
+  "studio", "supplies", "support", "systems", "technology", "training", "travel",
+  "ventures", "works",
+]);
+
 export function extractPublicEmails(text: string): string[] {
   if (!text) return [];
   const decoded = text.replace(/\[at\]|\(at\)/gi, "@").replace(/\[dot\]|\(dot\)/gi, ".");
-  const matches = decoded.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,12}/g) || [];
+  const matches = decoded.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,14}/g) || [];
   const out: string[] = [];
   for (const raw of matches) {
     const email = raw.toLowerCase().trim().replace(/[.,;:)>\]'"]+$/, "");
     if (/\.(png|jpg|jpeg|gif|svg|webp|css|js|ico|woff|woff2)$/i.test(email)) continue;
     if (/^(noreply|no-reply|donotreply|mailer-daemon)@/i.test(email)) continue;
     const domain = email.split("@")[1] || "";
+    const parts = domain.split(".");
+    const tld = parts[parts.length - 1] || "";
+    if (!VALID_TWO_PLUS_TLD.test(tld) && !KNOWN_LONGER_TLDS.has(tld)) continue;
+    // Reject obvious HTML-glued endings like ".comappointme" or ".ngtop"
+    if (tld.length > 3 && !KNOWN_LONGER_TLDS.has(tld) && /^(com|net|org|ng|uk|io|co)/.test(tld)) continue;
     if (!domain || IGNORED_EMAIL_DOMAINS.some((d) => domain.endsWith(d))) continue;
     if (!out.includes(email)) out.push(email);
   }
@@ -247,10 +274,14 @@ export function extractPublicPhones(text: string): string[] {
   if (!text) return [];
   const out: string[] = [];
   const pushClean = (raw: string) => {
-    const digits = raw.replace(/\D/g, "");
+    let digits = raw.replace(/\D/g, "");
+    // Normalize "+234 (0) 803..." -> "234803..."
+    if (/^2340[789][01]\d{8}$/.test(digits)) {
+      digits = `234${digits.slice(4)}`;
+    }
     if (digits.length < 10 || digits.length > 15) return;
     if (/^20\d{2}(0[1-9]|1[0-2])/.test(digits)) return;
-    if (/^(.)\1{7,}$/.test(digits)) return; // 0000000000 etc.
+    if (/^(.)\1{7,}$/.test(digits)) return;
     let normalized = digits;
     if (normalized.length === 11 && /^0[789][01]\d{8}$/.test(normalized)) {
       normalized = `234${normalized.slice(1)}`;
@@ -423,8 +454,9 @@ function parseHtmlContactSignals(html: string, baseUrl: string) {
     } catch {}
   });
 
-  // Remove noisy script/style before text regex
+  // Add whitespace delimiters between elements so adjacent DOM text never glues onto emails/phones
   $("script, style, noscript").remove();
+  $("br, p, div, li, td, th, h1, h2, h3, h4, h5, h6, span, a, strong, em").after(" ");
   const bodyText = $("body").text().replace(/\s+/g, " ").trim();
   extractPublicEmails(bodyText).forEach((e) => emails.add(e));
   extractPublicPhones(bodyText).forEach((p) => phones.add(p));
@@ -462,8 +494,17 @@ export async function crawlCompanySiteDeep(rawUrl: string): Promise<DeepCrawlRes
   let textSnippet = "";
   let pagesCrawled = 0;
 
-  // Step 1: Fetch homepage (Firecrawl if configured, fallback to direct fetch)
+  // Step 1: Fetch homepage (Firecrawl if configured, fallback to direct fetch, including www. fallback)
   let homeHtml = await fetchHtmlRaw(normalized, 8000);
+  if (!homeHtml) {
+    try {
+      const parsedUrl = new URL(normalized);
+      if (!parsedUrl.hostname.startsWith("www.")) {
+        const wwwUrl = `${parsedUrl.protocol}//www.${parsedUrl.hostname}${parsedUrl.pathname}`;
+        homeHtml = await fetchHtmlRaw(wwwUrl, 8000);
+      }
+    } catch {}
+  }
   const subpagesToCheck = new Set<string>([
     `${origin}/contact`,
     `${origin}/contact-us`,
@@ -1241,6 +1282,190 @@ export async function discoverEnrichedLeads(params: {
     });
   }
 
+  // Stage 3: If Google/Web/OSM returned fewer than 4 leads with contact info,
+  // use Gemini Google Search Grounding + Real Company Domain Discovery -> Deep Multi-Page Website Crawl!
+  const leadsWithContact = finalLeads.filter((l) => l.phone || l.email).length;
+  if (leadsWithContact < 4) {
+    try {
+      const aiConfig = await getActiveAISettingsForChannel(null);
+      const discoveredCompanies: Array<{
+        company_name: string;
+        website: string;
+        contact_name?: string;
+        role_title?: string;
+        industry?: string;
+        notes?: string;
+      }> = [];
+
+      // 3a. Try Gemini Google Search Grounding first across the Gemini key pool
+      const geminiKeys = getOrderedGeminiKeysForAttempt(aiConfig?.apiKey);
+      for (const gKey of geminiKeys.slice(0, 3)) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 16_000);
+          const model = aiConfig?.model || "gemini-2.5-flash";
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(gKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: "user",
+                    parts: [
+                      {
+                        text: `Search for 8 real, active companies matching "${coreQuery}" in "${location}" whose decision makers include ${targetRoles}. Return ONLY a JSON object with their real official website URLs (never invent URLs):
+{
+  "companies": [
+    { "company_name": "Exact Company Name", "website": "https://officialsite.com", "contact_name": "Known Founder/CEO/Director if public else empty", "role_title": "Founder / CEO / HR Manager", "industry": "${coreQuery}", "notes": "Brief description" }
+  ]
+}`,
+                      },
+                    ],
+                  },
+                ],
+                tools: [{ google_search: {} }],
+                generationConfig: { temperature: 0.2 },
+              }),
+              signal: ctrl.signal,
+            }
+          ).finally(() => clearTimeout(timer));
+
+          if (res.ok) {
+            markGeminiKeySuccess(gKey);
+            const gJson: any = await res.json();
+            const text = (gJson?.candidates?.[0]?.content?.parts || [])
+              .map((p: any) => p?.text || "")
+              .join("\n");
+            const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+            try {
+              const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
+              if (Array.isArray(parsed?.companies)) {
+                discoveredCompanies.push(...parsed.companies);
+                sourcesUsed.add("gemini_google_grounding");
+              }
+            } catch {}
+
+            // Also capture direct grounding URLs if any
+            const chunks: any[] = gJson?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+            for (const ch of chunks) {
+              const uri = ch?.web?.uri;
+              const title = ch?.web?.title;
+              if (uri && !/linkedin\.com|wikipedia\.org|facebook\.com/i.test(uri)) {
+                discoveredCompanies.push({
+                  company_name: String(title || getDomainFromUrl(uri)).slice(0, 80),
+                  website: uri,
+                  role_title: "Founder / Director / HR",
+                  industry: coreQuery,
+                });
+              }
+            }
+            if (discoveredCompanies.length > 0) break;
+          } else {
+            const errTxt = await res.text().catch(() => "");
+            markGeminiKeyFailure(gKey, res.status, errTxt);
+          }
+        } catch {}
+      }
+
+      // 3b. If grounding didn't return websites, ask standard Gemini completion for real well-known companies + official website domains
+      if (discoveredCompanies.length === 0 && aiConfig?.apiKey) {
+        const raw = await generateAICompletion(
+          aiConfig,
+          [
+            {
+              role: "system",
+              content: `You are a B2B market research assistant. List 8 real, established companies matching the query and location WITH their real official website domain so our web crawler can extract their public contact numbers and emails. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
+{
+  "companies": [
+    {
+      "company_name": "Real Company Name",
+      "website": "https://companydomain.com",
+      "contact_name": "Public Founder/CEO name if known else empty",
+      "role_title": "Founder / Managing Director / HR Manager",
+      "industry": "Industry",
+      "notes": "Why they match the buyer profile"
+    }
+  ]
+}`,
+            },
+            {
+              role: "user",
+              content: `ICP: ${JSON.stringify(params.icpSummary)}\nQuery: ${coreQuery}\nLocation: ${location}\nTarget Decision-Makers: ${targetRoles}`,
+            },
+          ],
+          { jsonMode: true, timeoutMs: 30_000 }
+        );
+        const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
+        if (Array.isArray(parsed?.companies)) {
+          discoveredCompanies.push(...parsed.companies);
+          sourcesUsed.add("ai_domain_discovery");
+        }
+      }
+
+      // 3c. Crawl ALL discovered company websites in parallel to pull REAL phone, email, LinkedIn, & decision-makers!
+      const uniqueTargets = new Map<string, typeof discoveredCompanies[number]>();
+      for (const c of discoveredCompanies) {
+        if (!c?.company_name || !c?.website) continue;
+        const d = getDomainFromUrl(c.website);
+        if (d && !seenKeys.has(d) && !uniqueTargets.has(d)) {
+          uniqueTargets.set(d, c);
+        }
+      }
+
+      const targetsArr = Array.from(uniqueTargets.values()).slice(0, 8);
+      if (targetsArr.length > 0) {
+        const crawlResults = await Promise.allSettled(
+          targetsArr.map((t) => crawlCompanySiteDeep(t.website))
+        );
+
+        for (let i = 0; i < targetsArr.length; i++) {
+          const item = targetsArr[i];
+          const res = crawlResults[i];
+          const deep = res.status === "fulfilled" ? res.value : null;
+          if (!deep && finalLeads.length >= 6) continue;
+
+          if (deep) sourcesUsed.add("web_crawler");
+          const email = deep?.emails[0] || "";
+          const phone = deep?.phones[0] || "";
+          const emailVerified = email ? await verifyEmailDomain(email) : false;
+
+          pushUniqueLead({
+            company_name: item.company_name.trim(),
+            contact_name: item.contact_name || deep?.decisionMakers[0]?.name || "",
+            role_title: item.role_title || deep?.decisionMakers[0]?.role || "Founder / Director / HR",
+            industry: item.industry || coreQuery,
+            location,
+            phone,
+            email,
+            email_verified: emailVerified,
+            website: deep?.website || item.website,
+            linkedin_url: deep?.linkedinUrls[0] || "",
+            avatar_url: deep?.avatarUrl || pickSafeAvatarUrl(item.website),
+            source_url: deep?.website || item.website,
+            score: phone && email ? "hot" : phone || email ? "warm" : "cold",
+            notes:
+              item.notes ||
+              (deep
+                ? `Extracted from ${deep.pagesCrawled} page(s) on ${getDomainFromUrl(item.website)}.`
+                : `Suggested target company in ${location}.`),
+            source: deep ? "web_crawler" : "ai_discovery",
+            enrichment_data: {
+              allPhonesFound: deep?.phones || [],
+              allEmailsFound: deep?.emails || [],
+              allLinkedInFound: deep?.linkedinUrls || [],
+              providers: Array.from(sourcesUsed),
+            },
+          });
+        }
+      }
+    } catch (err: any) {
+      console.warn("[LeadEnrich] Stage 3 domain crawl fallback warning:", err?.message);
+    }
+  }
+
   // Sort leads with real phone & verified email first
   finalLeads.sort((a, b) => {
     const scoreA = (a.phone ? 4 : 0) + (a.email ? 3 : 0) + (a.contact_name ? 2 : 0) + (a.linkedin_url ? 1 : 0);
@@ -1256,67 +1481,7 @@ export async function discoverEnrichedLeads(params: {
     };
   }
 
-  // Final AI-only ICP fallback only if all live search engines returned 0 results
-  const aiConfig = await getActiveAISettingsForChannel(null);
-  if (!aiConfig?.apiKey) {
-    throw new Error("No web search results found and AI fallback is not configured.");
-  }
-
-  const raw = await generateAICompletion(
-    aiConfig,
-    [
-      {
-        role: "system",
-        content: `You are a B2B sales research assistant. Live search returned no matches for this exact query. Return ONLY valid JSON listing 5 realistic target buyer profiles for (${targetRoles}) — do NOT invent phone numbers or emails.
-{
-  "leads": [
-    {
-      "company_name": "Target Company Type / Example",
-      "contact_name": "",
-      "role_title": "Founder / Managing Director / HR Manager",
-      "industry": "Industry",
-      "location": "City, Country",
-      "score": "warm",
-      "notes": "Why this buyer matches and suggested search term"
-    }
-  ]
-}`,
-      },
-      {
-        role: "user",
-        content: `ICP: ${JSON.stringify(params.icpSummary)}\nQuery: ${coreQuery}\nLocation: ${location}\nTarget Roles: ${targetRoles}`,
-      },
-    ],
-    { jsonMode: true, timeoutMs: 35_000 }
-  );
-
-  const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
-  const suggested = Array.isArray(parsed?.leads) ? parsed.leads.slice(0, 6) : [];
-
-  return {
-    mode: "ai_icp_fallback",
-    sourcesUsed: ["ai_icp"],
-    leads: suggested
-      .filter((l: any) => l?.company_name)
-      .map((l: any) => ({
-        company_name: String(l.company_name).trim(),
-        contact_name: "",
-        role_title: String(l.role_title || "").trim(),
-        industry: String(l.industry || coreQuery).trim(),
-        location: String(l.location || location).trim(),
-        phone: "",
-        email: "",
-        email_verified: false,
-        website: "",
-        linkedin_url: "",
-        avatar_url: "",
-        source_url: "",
-        score: "warm",
-        notes: String(l.notes || "").trim(),
-        source: "ai_discovery",
-      })),
-  };
+  throw new Error("Could not find matching companies for that query. Try a broader industry or city name.");
 }
 
 // ─── Single-Lead Deep Enrichment (Website + Contact Pages + LinkedIn + OSM) ─
@@ -1357,6 +1522,37 @@ export async function enrichSingleLead(lead: {
     if (gmRes.leads[0].phone) foundPhones.add(gmRes.leads[0].phone);
     if (!website && gmRes.leads[0].website) website = gmRes.leads[0].website;
     if (!sourceUrl && gmRes.leads[0].source_url) sourceUrl = gmRes.leads[0].source_url;
+  }
+
+  // Fallback: if website is STILL empty, resolve official website domain via AI so deep crawl can run
+  if (!website) {
+    try {
+      const aiConfig = await getActiveAISettingsForChannel(null);
+      if (aiConfig?.apiKey) {
+        const resJson = await generateAICompletion(
+          aiConfig,
+          [
+            {
+              role: "system",
+              content: `Return ONLY valid JSON with the official website URL (if it is a real known company) and LinkedIn company URL if known. Leave empty if unsure: { "website": "https://...", "linkedin_url": "" }`,
+            },
+            {
+              role: "user",
+              content: `Company: ${lead.company_name}\nLocation: ${loc}`,
+            },
+          ],
+          { jsonMode: true, timeoutMs: 15_000 }
+        );
+        const cleaned = String(resJson || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
+        if (parsed?.website && /^https?:\/\//i.test(parsed.website)) {
+          website = String(parsed.website).trim();
+        }
+        if (parsed?.linkedin_url && /linkedin\.com/i.test(parsed.linkedin_url)) {
+          foundLinkedIn.add(String(parsed.linkedin_url).trim());
+        }
+      }
+    } catch {}
   }
 
   for (const hit of webHits) {
