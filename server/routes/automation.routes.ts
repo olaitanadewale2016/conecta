@@ -176,7 +176,7 @@ export function registerAutomationRoutes(app: Express) {
     async (req: any, res: any) => {
       try {
         const prompt = String(req.body?.prompt || "").trim();
-        const channelId = req.channelId || req.body?.channelId || null;
+        const channelId = req.body?.channelId || req.channelId || null;
         if (!prompt || prompt.length < 5) {
           return res.status(400).json({
             success: false,

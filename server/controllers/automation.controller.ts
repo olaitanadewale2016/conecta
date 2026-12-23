@@ -1517,7 +1517,7 @@ export const seedAutomationTemplates = asyncHandler(async (req: Request, res: Re
   const { channelId } = req.body;
   if (!channelId) throw new AppError(400, "channelId is required");
 
-  const user = (req as any).user;
+  const user = (req as any).session?.user || (req as any).user;
   if (!user) throw new AppError(401, "Not authenticated");
 
   const { channels } = await import("@shared/schema");

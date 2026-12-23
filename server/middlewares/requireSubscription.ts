@@ -174,6 +174,10 @@ export const requireSubscription = (
             const siteId = req.body.siteId;
 
             if (sessionUser) {
+                // Superadmin bypasses tenant subscription limits
+                if (sessionUser.role === "superadmin") {
+                    return next();
+                }
                 userId = sessionUser.role === "team" && sessionUser.createdBy
                     ? sessionUser.createdBy
                     : sessionUser.id;
@@ -226,38 +230,30 @@ const activeSubs = await db
   )
   .orderBy(desc(subscriptions.createdAt));
 
-// ❌ No Active Subscription
-if (activeSubs.length === 0) {
+// Fall back to Free plan if user has no explicit active subscription row
+let plan: any = null;
+if (activeSubs.length > 0) {
+  const sub = activeSubs[0];
+  if (sub.endDate && new Date(sub.endDate) < new Date()) {
+    return res.status(403).json({ error: "Subscription expired. Please renew your plan." });
+  }
+  const [foundPlan] = await db
+    .select()
+    .from(plans)
+    .where(eq(plans.id, sub.planId));
+  plan = foundPlan || null;
+}
+if (!plan) {
+  const [freePlan] = await db
+    .select()
+    .from(plans)
+    .where(eq(plans.name, "Free"))
+    .limit(1);
+  plan = freePlan || null;
+}
+if (!plan) {
   return res.status(403).json({ error: "Subscription required." });
 }
-
-           
-
-            // ⚠️ If more than one, log but pick latest
-            if (activeSubs.length > 1) {
-                console.warn("⚠ Multiple active plans for user:", userId);
-            }
-
-            const sub = activeSubs[0]; // Use latest active plan
-
-
-            // ❌ Expired
-            if (new Date(sub.endDate) < new Date()) {
-                return res.status(403).json({ error: "Subscription expired." });
-            }
-
-
-            // ------------------------------------------
-            // 🔥 FETCH PLAN
-            // ------------------------------------------
-            const [plan] = await db
-                .select()
-                .from(plans)
-                .where(eq(plans.id, sub.planId));
-
-            if (!plan) {
-                return res.status(500).json({ error: "Plan not found." });
-            }
 
             const permissionValue = plan.permissions?.[requiredPermission];
 
