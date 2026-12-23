@@ -6,6 +6,12 @@ import { generateAICompletion, getActiveAISettingsForChannel } from "../services
 import { scrapeUrl } from "../services/training.service";
 import { storage } from "../storage";
 import { WhatsAppApiService } from "../services/whatsapp-api";
+import {
+  discoverEnrichedLeads,
+  enrichSingleLead,
+  getEnrichmentStatus,
+  verifyEmailDomain,
+} from "../services/lead-enrichment.service";
 import crypto from "crypto";
 
 function getSessionUser(req: Request): { id: string; role: string; createdBy?: string | null; email?: string; firstName?: string; lastName?: string } | null {
@@ -77,9 +83,20 @@ async function ensureLeadAgentTables() {
       next_follow_up_at TIMESTAMP WITH TIME ZONE,
       notes TEXT DEFAULT '',
       source VARCHAR(32) DEFAULT 'manual',
+      avatar_url TEXT DEFAULT '',
+      linkedin_url TEXT DEFAULT '',
+      source_url TEXT DEFAULT '',
+      email_verified BOOLEAN DEFAULT false,
+      enrichment_data JSONB DEFAULT '{}'::jsonb,
       created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
+
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS linkedin_url TEXT DEFAULT '';
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT '';
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT false;
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS enrichment_data JSONB DEFAULT '{}'::jsonb;
 
     CREATE TABLE IF NOT EXISTS call_bookings (
       id SERIAL PRIMARY KEY,
@@ -139,6 +156,7 @@ export function registerLeadAgentRoutes(app: Express) {
       return res.json({
         success: true,
         entitlement,
+        enrichment: getEnrichmentStatus(),
         data: {
           ...profile,
           bookingUrl: getEffectiveBookingUrl(req, profile),
@@ -309,7 +327,7 @@ export function registerLeadAgentRoutes(app: Express) {
     }
   });
 
-  // ─── AI Lead Discovery (Generates targeted ICP prospect research queries) ─
+  // ─── AI + Firecrawl Cloud Lead Discovery (Decision-Makers & Contacts) ───
   app.post("/api/lead-agent/discover-leads", requireAuth, async (req: Request, res: Response) => {
     try {
       const user = getSessionUser(req);
@@ -327,69 +345,121 @@ export function registerLeadAgentRoutes(app: Express) {
       const profile = await getOrCreateProfile(ownerId, user.firstName || "business");
       const query = String(req.body?.query || "").trim();
       const location = String(req.body?.location || "Lagos, Nigeria").trim();
+      const targetRoles = String(
+        req.body?.targetRoles || "Founder, CEO, Managing Director, Director, HR Manager, Head of HR"
+      ).trim();
       const icp = profile.icp_summary || {};
 
-      const aiConfig = await getActiveAISettingsForChannel(null);
-      if (!aiConfig?.apiKey) {
-        return res.status(400).json({ success: false, error: "AI service is not configured yet." });
-      }
-
-      const raw = await generateAICompletion(
-        aiConfig,
-        [
-          {
-            role: "system",
-            content: `You are a B2B sales research assistant. Based on the user's ICP and target criteria, return ONLY valid JSON listing 5 realistic target buyer profiles (do NOT invent real phone numbers — leave phone empty so the user verifies and adds real WhatsApp numbers):
-{
-  "leads": [
-    {
-      "company_name": "Target Company Type / Profile Name",
-      "contact_name": "",
-      "role_title": "Decision Maker Role",
-      "industry": "Industry",
-      "location": "City, Country",
-      "score": "hot",
-      "notes": "Why this buyer profile is a strong match and where to find their verified contact"
-    }
-  ]
-}`,
-          },
-          {
-            role: "user",
-            content: `ICP: ${JSON.stringify(icp)}\nTarget Query: ${query || "High-intent B2B buyers"}\nLocation: ${location}`,
-          },
-        ],
-        { jsonMode: true, timeoutMs: 40_000 }
-      );
-
-      const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-      const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
-      const suggested = Array.isArray(parsed?.leads) ? parsed.leads.slice(0, 8) : [];
+      const { leads: discovered, mode } = await discoverEnrichedLeads({
+        query,
+        location,
+        targetRoles,
+        icpSummary: icp,
+      });
 
       const inserted: any[] = [];
-      for (const l of suggested) {
+      for (const l of discovered) {
         if (!l?.company_name) continue;
         const r = await pool.query(
-          `INSERT INTO b2b_leads (user_id, company_name, contact_name, role_title, industry, location, score, status, notes, source)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8, 'ai_discovery')
+          `INSERT INTO b2b_leads (
+             user_id, company_name, contact_name, role_title, industry, location,
+             phone, email, email_verified, website, linkedin_url, avatar_url,
+             source_url, score, status, notes, source, enrichment_data
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'new',$15,$16,$17::jsonb)
            RETURNING *`,
           [
             ownerId,
-            String(l.company_name).trim(),
-            String(l.contact_name || "").trim(),
-            String(l.role_title || "").trim(),
-            String(l.industry || "").trim(),
-            String(l.location || location).trim(),
-            ["hot", "warm", "cold"].includes(l.score) ? l.score : "warm",
-            String(l.notes || "").trim(),
+            l.company_name,
+            l.contact_name,
+            l.role_title,
+            l.industry,
+            l.location || location,
+            l.phone,
+            l.email,
+            Boolean(l.email_verified),
+            l.website,
+            l.linkedin_url,
+            l.avatar_url,
+            l.source_url,
+            l.score,
+            l.notes,
+            l.source,
+            JSON.stringify(l.enrichment_data || {}),
           ]
         );
         inserted.push(r.rows[0]);
       }
 
-      return res.json({ success: true, data: inserted });
+      return res.json({ success: true, mode, data: inserted });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Lead discovery failed" });
+    }
+  });
+
+  // ─── Single-Lead Deep Enrichment (Firecrawl + Public LinkedIn + MX) ────
+  app.post("/api/lead-agent/leads/:id/enrich", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const entitlement = await isPaidUser(user);
+      if (!entitlement.allowed) {
+        return res.status(403).json({ success: false, upgradeRequired: true, error: "Paid plan required." });
+      }
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const id = parseInt(req.params.id, 10);
+      const leadRes = await pool.query(`SELECT * FROM b2b_leads WHERE id = $1 AND user_id = $2`, [id, ownerId]);
+      const lead = leadRes.rows[0];
+      if (!lead) return res.status(404).json({ success: false, error: "Lead not found" });
+
+      const enriched = await enrichSingleLead({
+        company_name: lead.company_name,
+        contact_name: lead.contact_name,
+        role_title: lead.role_title,
+        location: lead.location,
+        website: lead.website,
+        phone: lead.phone,
+        email: lead.email,
+        linkedin_url: lead.linkedin_url,
+        avatar_url: lead.avatar_url,
+        source_url: lead.source_url,
+      });
+
+      const updated = await pool.query(
+        `UPDATE b2b_leads
+         SET contact_name = $1,
+             role_title = $2,
+             email = $3,
+             email_verified = $4,
+             phone = $5,
+             website = $6,
+             linkedin_url = $7,
+             avatar_url = $8,
+             source_url = $9,
+             enrichment_data = $10::jsonb,
+             updated_at = NOW()
+         WHERE id = $11 AND user_id = $12
+         RETURNING *`,
+        [
+          enriched.contact_name ?? lead.contact_name,
+          enriched.role_title ?? lead.role_title,
+          enriched.email ?? lead.email,
+          Boolean(enriched.email_verified ?? lead.email_verified),
+          enriched.phone ?? lead.phone,
+          enriched.website ?? lead.website,
+          enriched.linkedin_url ?? lead.linkedin_url,
+          enriched.avatar_url ?? lead.avatar_url,
+          enriched.source_url ?? lead.source_url,
+          JSON.stringify(enriched.enrichment_data || lead.enrichment_data || {}),
+          id,
+          ownerId,
+        ]
+      );
+
+      return res.json({ success: true, data: updated.rows[0] });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Enrichment failed" });
     }
   });
 
@@ -424,9 +494,11 @@ export function registerLeadAgentRoutes(app: Express) {
       if (!String(b.company_name || "").trim()) {
         return res.status(400).json({ success: false, error: "Company name is required." });
       }
+      const email = String(b.email || "").trim().toLowerCase();
+      const emailVerified = email ? await verifyEmailDomain(email) : false;
       const r = await pool.query(
-        `INSERT INTO b2b_leads (user_id, company_name, contact_name, role_title, industry, location, phone, email, website, score, notes, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'manual')
+        `INSERT INTO b2b_leads (user_id, company_name, contact_name, role_title, industry, location, phone, email, email_verified, website, linkedin_url, score, notes, source)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'manual')
          RETURNING *`,
         [
           ownerId,
@@ -436,8 +508,10 @@ export function registerLeadAgentRoutes(app: Express) {
           String(b.industry || "").trim(),
           String(b.location || "").trim(),
           String(b.phone || "").trim(),
-          String(b.email || "").trim(),
+          email,
+          emailVerified,
           String(b.website || "").trim(),
+          String(b.linkedin_url || "").trim(),
           ["hot", "warm", "cold"].includes(b.score) ? b.score : "warm",
           String(b.notes || "").trim(),
         ]
@@ -460,12 +534,21 @@ export function registerLeadAgentRoutes(app: Express) {
       const cur = curRes.rows[0];
       const b = req.body || {};
 
+      const nextEmail = String(b.email ?? cur.email ?? "").trim().toLowerCase();
+      const emailChanged = b.email !== undefined && nextEmail !== String(cur.email || "").toLowerCase();
+      const nextEmailVerified = emailChanged
+        ? nextEmail
+          ? await verifyEmailDomain(nextEmail)
+          : false
+        : Boolean(cur.email_verified);
+
       const updated = await pool.query(
         `UPDATE b2b_leads
          SET company_name = $1, contact_name = $2, role_title = $3, industry = $4,
-             location = $5, phone = $6, email = $7, score = $8, status = $9,
-             personalized_message = $10, follow_up_message = $11, notes = $12, updated_at = NOW()
-         WHERE id = $13 AND user_id = $14
+             location = $5, phone = $6, email = $7, email_verified = $8, website = $9,
+             linkedin_url = $10, score = $11, status = $12,
+             personalized_message = $13, follow_up_message = $14, notes = $15, updated_at = NOW()
+         WHERE id = $16 AND user_id = $17
          RETURNING *`,
         [
           b.company_name ?? cur.company_name,
@@ -474,7 +557,10 @@ export function registerLeadAgentRoutes(app: Express) {
           b.industry ?? cur.industry,
           b.location ?? cur.location,
           b.phone ?? cur.phone,
-          b.email ?? cur.email,
+          nextEmail,
+          nextEmailVerified,
+          b.website ?? cur.website,
+          b.linkedin_url ?? cur.linkedin_url,
           b.score ?? cur.score,
           b.status ?? cur.status,
           b.personalized_message ?? cur.personalized_message,

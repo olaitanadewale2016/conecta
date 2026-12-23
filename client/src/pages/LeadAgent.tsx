@@ -42,6 +42,9 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Mail,
+  Linkedin,
+  Search,
 } from "lucide-react";
 
 export default function LeadAgent() {
@@ -52,6 +55,8 @@ export default function LeadAgent() {
   const [showAddLead, setShowAddLead] = useState(false);
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverLocation, setDiscoverLocation] = useState("Lagos, Nigeria");
+  const [targetRoles, setTargetRoles] = useState("Founder, CEO, Director, HR Manager");
+  const [enrichingLeadId, setEnrichingLeadId] = useState<number | null>(null);
 
   const [profileForm, setProfileForm] = useState({
     business_name: "",
@@ -74,6 +79,8 @@ export default function LeadAgent() {
     location: "Lagos, Nigeria",
     phone: "",
     email: "",
+    website: "",
+    linkedin_url: "",
     score: "hot",
     notes: "",
   });
@@ -94,6 +101,7 @@ export default function LeadAgent() {
   });
 
   const entitlement = profileResp?.entitlement;
+  const enrichment = profileResp?.enrichment;
   const profile = profileResp?.data;
   const leads: any[] = leadsResp?.data || [];
   const bookings: any[] = bookingsResp?.data || [];
@@ -157,21 +165,54 @@ export default function LeadAgent() {
       const res = await apiRequest("POST", "/api/lead-agent/discover-leads", {
         query: discoverQuery,
         location: discoverLocation,
+        targetRoles,
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "Lead discovery failed");
       return json;
     },
     onSuccess: (json) => {
+      const count = json?.data?.length || 0;
+      const isLive = json?.mode === "firecrawl" || json?.mode === "searxng";
       toast({
-        title: "Leads added",
-        description: `Generated ${json?.data?.length || 0} B2B target buyer profiles. Add verified phone numbers to message them.`,
+        title: isLive ? "Web & LinkedIn leads found!" : "Target profiles added",
+        description: isLive
+          ? `Found ${count} decision-maker leads with public contact details.`
+          : `Added ${count} B2B profiles. Add FIRECRAWL_API_KEYS on Render for live web & LinkedIn extraction.`,
       });
       setDiscoverQuery("");
       queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const enrichLeadMutation = useMutation({
+    mutationFn: async (leadId: number) => {
+      setEnrichingLeadId(leadId);
+      const res = await apiRequest("POST", `/api/lead-agent/leads/${leadId}/enrich`, {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Enrichment failed");
+      return json;
+    },
+    onSuccess: (json) => {
+      const d = json?.data;
+      toast({
+        title: "Lead enriched",
+        description: [
+          d?.contact_name && `Contact: ${d.contact_name}`,
+          d?.email && `Email found`,
+          d?.phone && `Phone found`,
+          d?.linkedin_url && `LinkedIn linked`,
+        ]
+          .filter(Boolean)
+          .join(" • ") || "Checked public web & LinkedIn sources.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+    },
+    onError: (err: any) =>
+      toast({ title: "Enrich failed", description: err.message, variant: "destructive" }),
+    onSettled: () => setEnrichingLeadId(null),
   });
 
   const addLeadMutation = useMutation({
@@ -192,6 +233,8 @@ export default function LeadAgent() {
         location: "Lagos, Nigeria",
         phone: "",
         email: "",
+        website: "",
+        linkedin_url: "",
         score: "hot",
         notes: "",
       });
@@ -466,34 +509,57 @@ export default function LeadAgent() {
           {/* ─── TAB 2: B2B LEADS ─── */}
           <TabsContent value="leads" className="space-y-4">
             <Card>
-              <CardContent className="p-4 flex flex-col md:flex-row gap-2.5 items-stretch md:items-center">
-                <Input
-                  className="flex-1"
-                  placeholder='e.g. "Private schools or boutique hotels needing backup power"'
-                  value={discoverQuery}
-                  onChange={(e) => setDiscoverQuery(e.target.value)}
-                />
-                <Input
-                  className="md:w-48"
-                  placeholder="Lagos, Nigeria"
-                  value={discoverLocation}
-                  onChange={(e) => setDiscoverLocation(e.target.value)}
-                />
-                <Button
-                  disabled={discoverMutation.isPending}
-                  onClick={() => discoverMutation.mutate()}
-                  className="gap-1.5"
-                >
-                  {discoverMutation.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  Find Target Leads
-                </Button>
-                <Button variant="outline" onClick={() => setShowAddLead(true)} className="gap-1.5">
-                  <Plus className="w-4 h-4" /> Add Lead
-                </Button>
+              <CardContent className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">Lead Discovery Source:</span>
+                    <Badge
+                      variant={enrichment?.firecrawlConfigured || enrichment?.searxngConfigured ? "default" : "secondary"}
+                      className="text-[10px]"
+                    >
+                      {enrichment?.firecrawlConfigured
+                        ? "Live Web + LinkedIn (Firecrawl)"
+                        : enrichment?.searxngConfigured
+                        ? "Live Web + LinkedIn (SearXNG)"
+                        : "AI ICP Mode (add FIRECRAWL_API_KEYS for live web)"}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center">
+                  <Input
+                    className="flex-1"
+                    placeholder='e.g. "Private schools, hotels or fintech startups"'
+                    value={discoverQuery}
+                    onChange={(e) => setDiscoverQuery(e.target.value)}
+                  />
+                  <Input
+                    className="lg:w-56"
+                    placeholder="Founder, CEO, Director, HR"
+                    value={targetRoles}
+                    onChange={(e) => setTargetRoles(e.target.value)}
+                  />
+                  <Input
+                    className="lg:w-44"
+                    placeholder="Lagos, Nigeria"
+                    value={discoverLocation}
+                    onChange={(e) => setDiscoverLocation(e.target.value)}
+                  />
+                  <Button
+                    disabled={discoverMutation.isPending}
+                    onClick={() => discoverMutation.mutate()}
+                    className="gap-1.5"
+                  >
+                    {discoverMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    Find Leads
+                  </Button>
+                  <Button variant="outline" onClick={() => setShowAddLead(true)} className="gap-1.5">
+                    <Plus className="w-4 h-4" /> Add Lead
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 
@@ -510,29 +576,88 @@ export default function LeadAgent() {
                   <Card key={lead.id}>
                     <CardContent className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h4 className="font-semibold text-sm">{lead.company_name}</h4>
-                            <Badge variant={lead.score === "hot" ? "default" : "secondary"} className="text-[10px] uppercase">
-                              {lead.score}
-                            </Badge>
-                            <Badge variant="outline" className="text-[10px] capitalize">
-                              {String(lead.status || "new").replace(/_/g, " ")}
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {[lead.contact_name, lead.role_title, lead.industry, lead.location]
-                              .filter(Boolean)
-                              .join(" • ")}
-                          </p>
-                          <p className="text-xs mt-1 flex items-center gap-1">
-                            <Phone className="w-3 h-3 text-muted-foreground" />
-                            {lead.phone ? (
-                              <span className="font-medium">{lead.phone}</span>
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center overflow-hidden shrink-0 border text-xs font-semibold">
+                            {lead.avatar_url ? (
+                              <img
+                                src={lead.avatar_url}
+                                alt={lead.contact_name || lead.company_name}
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                                }}
+                              />
                             ) : (
-                              <span className="text-amber-600">No phone yet — edit lead to add WhatsApp number</span>
+                              (lead.contact_name || lead.company_name || "?")
+                                .split(/\s+/)
+                                .slice(0, 2)
+                                .map((s: string) => s[0]?.toUpperCase())
+                                .join("")
                             )}
-                          </p>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h4 className="font-semibold text-sm">{lead.company_name}</h4>
+                              <Badge variant={lead.score === "hot" ? "default" : "secondary"} className="text-[10px] uppercase">
+                                {lead.score}
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px] capitalize">
+                                {String(lead.status || "new").replace(/_/g, " ")}
+                              </Badge>
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {[lead.contact_name, lead.role_title, lead.industry, lead.location]
+                                .filter(Boolean)
+                                .join(" • ")}
+                            </p>
+                            <div className="mt-1.5 space-y-1 text-xs">
+                              <p className="flex items-center gap-1.5">
+                                <Phone className="w-3 h-3 text-muted-foreground shrink-0" />
+                                {lead.phone ? (
+                                  <span className="font-medium">{lead.phone}</span>
+                                ) : (
+                                  <span className="text-amber-600">No mobile yet — click Enrich or add manually</span>
+                                )}
+                              </p>
+                              {lead.email && (
+                                <p className="flex items-center gap-1.5">
+                                  <Mail className="w-3 h-3 text-muted-foreground shrink-0" />
+                                  <span className="truncate">{lead.email}</span>
+                                  {lead.email_verified && (
+                                    <Badge variant="outline" className="text-[9px] text-emerald-700 border-emerald-300 px-1 py-0">
+                                      MX verified
+                                    </Badge>
+                                  )}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                {lead.linkedin_url && (
+                                  <a
+                                    href={lead.linkedin_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[#0A66C2] hover:underline"
+                                  >
+                                    <Linkedin className="w-3 h-3" /> LinkedIn
+                                  </a>
+                                )}
+                                {(lead.website || lead.source_url) && (
+                                  <a
+                                    href={
+                                      (lead.website || lead.source_url).startsWith("http")
+                                        ? lead.website || lead.source_url
+                                        : `https://${lead.website || lead.source_url}`
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+                                  >
+                                    <Globe className="w-3 h-3" /> Source
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          </div>
                         </div>
                         <Button
                           size="icon"
@@ -551,6 +676,20 @@ export default function LeadAgent() {
                       )}
 
                       <div className="flex flex-wrap gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={enrichingLeadId === lead.id}
+                          onClick={() => enrichLeadMutation.mutate(lead.id)}
+                          className="gap-1.5 text-xs"
+                        >
+                          {enrichingLeadId === lead.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Search className="w-3.5 h-3.5" />
+                          )}
+                          Enrich
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -800,6 +939,33 @@ export default function LeadAgent() {
                   onChange={(e) => setLeadForm({ ...leadForm, location: e.target.value })}
                 />
               </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Email</Label>
+                <Input
+                  type="email"
+                  placeholder="director@company.com"
+                  value={leadForm.email}
+                  onChange={(e) => setLeadForm({ ...leadForm, email: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Website</Label>
+                <Input
+                  placeholder="https://company.com"
+                  value={leadForm.website}
+                  onChange={(e) => setLeadForm({ ...leadForm, website: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>LinkedIn URL (optional)</Label>
+              <Input
+                placeholder="https://linkedin.com/in/..."
+                value={leadForm.linkedin_url}
+                onChange={(e) => setLeadForm({ ...leadForm, linkedin_url: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
               <Label>Notes</Label>
