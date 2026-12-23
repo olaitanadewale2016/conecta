@@ -37,7 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Save, CheckCircle2, AlertCircle, Sparkles } from "lucide-react";
+import { Loader2, Save, CheckCircle2, AlertCircle, Sparkles, Eye, EyeOff } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -115,6 +115,7 @@ export default function AISettingsModal({
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [showKey, setShowKey] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [useCustomModel, setUseCustomModel] = useState(false);
   const {
@@ -234,17 +235,20 @@ export default function AISettingsModal({
         channelId: activeChannel?.id || null,
       });
 
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error || "Unable to save AI settings.");
+      }
       toast({
         title: "Saved",
         description: "AI settings updated successfully.",
       });
       onOpenChange(false);
       onSuccess?.();
-    } catch {
+    } catch (err: any) {
       toast({
         title: "Error",
-        description: "Unable to save AI settings. Try again.",
+        description: err?.message || "Unable to save AI settings. Try again.",
         variant: "destructive",
       });
     } finally {
@@ -256,7 +260,7 @@ export default function AISettingsModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {existingData?.id ? "Edit AI Settings" : "Create AI Settings"}
@@ -289,12 +293,28 @@ export default function AISettingsModal({
               )}
             </div>
 
-            <Field
-              label="API Key"
-              type="password"
-              register={register("apiKey")}
-              error={errors.apiKey?.message}
-            />
+            <div className="space-y-2">
+              <Label>API Key (comma-separated keys supported for Gemini round-robin)</Label>
+              <div className="relative">
+                <Input
+                  type={showKey ? "text" : "password"}
+                  className="pr-10"
+                  placeholder="AIza... or key1,key2,key3"
+                  {...register("apiKey")}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label={showKey ? "Hide API key" : "Show API key"}
+                >
+                  {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {errors.apiKey && (
+                <p className="text-red-500 text-sm">{errors.apiKey.message}</p>
+              )}
+            </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">

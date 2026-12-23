@@ -662,10 +662,10 @@ useEffect(() => {
         refetch,
         isFetching,
     } = useQuery({
-        queryKey: isSuperAdmin ? ["/api/ai-settings"] : ["/api/ai-settings/channel", channelId],
+        queryKey: isSuperAdmin ? ["/api/ai-settings", "sidebar-active"] : ["/api/ai-settings/channel", channelId],
         queryFn: async () => {
             if (isSuperAdmin) {
-                const res = await fetch("/api/ai-settings");
+                const res = await apiRequest("GET", "/api/ai-settings");
                 if (!res.ok) throw new Error("Failed to fetch settings");
                 const list = await res.json();
                 if (!Array.isArray(list) || list.length === 0) return null;
@@ -677,7 +677,7 @@ useEffect(() => {
                 );
             }
             if (!channelId) return null;
-            const res = await fetch(`/api/ai-settings/channel/${channelId}`);
+            const res = await apiRequest("GET", `/api/ai-settings/channel/${channelId}`);
             if (!res.ok) throw new Error("Failed to fetch settings");
             return res.json();
         },

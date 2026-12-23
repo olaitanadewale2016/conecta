@@ -908,7 +908,7 @@ ${triggerPhrases.length > 0 ? `- If the user mentions any of these phrases, esca
     try {
       const validated = insertSiteSchema.parse(req.body);
       // Ensure site belongs to user's tenant
-      if (validated.tenantId !== req.user?.tenantId && req.user?.role !== "super_admin") {
+      if (validated.tenantId !== req.user?.tenantId && req.user?.role !== "super_admin" && req.user?.role !== "superadmin") {
         return res.status(403).json({ message: "Access denied" });
       }
       const site = await storage.createSite(validated);
@@ -925,7 +925,7 @@ ${triggerPhrases.length > 0 ? `- If the user mentions any of these phrases, esca
       if (!site) {
         return res.status(404).json({ message: "Site not found" });
       }
-      if (site.tenantId !== req.user?.tenantId && req.user?.role !== "admin") {
+      if (site.tenantId !== req.user?.tenantId && req.user?.role !== "admin" && req.user?.role !== "superadmin") {
         return res.status(403).json({ message: "Access denied" });
       }
       

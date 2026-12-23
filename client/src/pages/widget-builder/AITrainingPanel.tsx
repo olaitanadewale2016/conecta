@@ -228,8 +228,10 @@ export default function AITrainingPanel({
     if (!siteId) return;
     try {
       setIsSavingBehavior(true);
-      const siteRes = await apiRequest("GET", `/api/active-site?channelId=${channelId}`);
-      const currentSite = siteRes.ok ? await siteRes.json() : null;
+      const siteRes = channelId
+        ? await apiRequest("GET", `/api/active-site?channelId=${channelId}`)
+        : null;
+      const currentSite = siteRes && siteRes.ok ? await siteRes.json() : null;
       const existingWidgetConfig = currentSite?.widgetConfig || {};
 
       const res = await apiRequest("PATCH", `/api/sites/${siteId}`, {
