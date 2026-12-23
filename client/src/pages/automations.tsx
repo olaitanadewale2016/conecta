@@ -159,11 +159,29 @@ export default function Automations() {
       if (!response.ok) throw new Error("Failed to delete automation");
       return response.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
-      toast({ title: "Automation deleted successfully" });
+    onMutate: async (id: string) => {
+      // Remove the card instantaneously for zero-lag UX across Vercel -> Render
+      await queryClient.cancelQueries({ queryKey: queryKeys.automations.all() });
+      const prevSnapshots = queryClient.getQueriesData({ queryKey: queryKeys.automations.all() });
+      queryClient.setQueriesData({ queryKey: queryKeys.automations.all() }, (old: any) => {
+        if (Array.isArray(old)) return old.filter((a: any) => a.id !== id);
+        if (old && Array.isArray(old.data)) {
+          return { ...old, data: old.data.filter((a: any) => a.id !== id) };
+        }
+        return old;
+      });
+      return { prevSnapshots };
     },
-    onError: () => {
+    onSuccess: () => {
+      toast({ title: "Automation deleted successfully" });
+      queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prevSnapshots) {
+        for (const [key, data] of ctx.prevSnapshots) {
+          queryClient.setQueryData(key, data);
+        }
+      }
       toast({
         title: "Failed to delete automation",
         variant: "destructive",
