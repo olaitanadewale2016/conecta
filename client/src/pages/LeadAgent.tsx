@@ -597,9 +597,14 @@ export default function LeadAgent() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-medium text-muted-foreground">Discovery Sources:</span>
                     <Badge variant="default" className="text-[10px]">
-                      {enrichment?.firecrawlConfigured
-                        ? "Firecrawl Cloud + Business Directory + Multi-Page Crawler + LinkedIn"
-                        : "Business Directory + Multi-Page Crawler + DuckDuckGo + LinkedIn"}
+                      {[
+                        enrichment?.googleMapsConfigured ? "Google Maps" : "OpenStreetMap Fallback",
+                        enrichment?.firecrawlConfigured ? "Firecrawl Cloud" : null,
+                        "Multi-Page Crawler",
+                        "Public LinkedIn",
+                      ]
+                        .filter(Boolean)
+                        .join(" + ")}
                     </Badge>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

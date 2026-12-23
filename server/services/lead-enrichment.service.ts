@@ -70,17 +70,58 @@ export function getFirecrawlBaseUrl(): string {
   return (process.env.FIRECRAWL_BASE_URL || "https://api.firecrawl.dev").trim().replace(/\/+$/, "");
 }
 
+export function getGoogleMapsApiKeys(): string[] {
+  const keys: string[] = [];
+  const push = (val?: string | null) => {
+    if (!val) return;
+    for (const part of String(val).split(/[,;\n]+/)) {
+      const k = part.trim();
+      if (k && !keys.includes(k)) keys.push(k);
+    }
+  };
+  push(process.env.GOOGLE_MAPS_API_KEYS);
+  push(process.env.GOOGLE_MAPS_API_KEY);
+  push(process.env.GOOGLE_PLACES_API_KEY);
+  return keys;
+}
+
+export function getSerperApiKeys(): string[] {
+  const keys: string[] = [];
+  const push = (val?: string | null) => {
+    if (!val) return;
+    for (const part of String(val).split(/[,;\n]+/)) {
+      const k = part.trim();
+      if (k && !keys.includes(k)) keys.push(k);
+    }
+  };
+  push(process.env.SERPER_API_KEYS);
+  push(process.env.SERPER_API_KEY);
+  return keys;
+}
+
 export function getEnrichmentStatus() {
   const fcKeys = getFirecrawlApiKeys();
+  const gmKeys = getGoogleMapsApiKeys();
+  const serperKeys = getSerperApiKeys();
   const searxngUrl = (process.env.SEARXNG_URL || "").trim();
   return {
+    googleMapsConfigured: gmKeys.length > 0 || serperKeys.length > 0,
+    googlePlacesConfigured: gmKeys.length > 0,
+    serperConfigured: serperKeys.length > 0,
     firecrawlConfigured: fcKeys.length > 0,
     firecrawlKeyCount: fcKeys.length,
     firecrawlBaseUrl: getFirecrawlBaseUrl(),
     searxngConfigured: Boolean(searxngUrl),
     freeDirectoryEnabled: true,
     deepCrawlerEnabled: true,
-    mode: fcKeys.length > 0 ? "firecrawl" : searxngUrl ? "searxng" : "multi_source_free",
+    mode:
+      gmKeys.length > 0 || serperKeys.length > 0
+        ? "google_maps"
+        : fcKeys.length > 0
+        ? "firecrawl"
+        : searxngUrl
+        ? "searxng"
+        : "openstreetmap_fallback",
   };
 }
 
@@ -488,6 +529,183 @@ export async function crawlCompanySiteDeep(rawUrl: string): Promise<DeepCrawlRes
   };
 }
 
+// ─── Real Google Maps Business Discovery (Places API New/Legacy + Serper Maps) ─
+export async function searchGoogleMapsBusinesses(
+  query: string,
+  location: string,
+  limit = 10
+): Promise<{ leads: EnrichedLeadCandidate[]; provider: string | null }> {
+  const textQuery = `${query} in ${location}`.trim();
+
+  // 1. Official Google Places API (GOOGLE_MAPS_API_KEY / GOOGLE_PLACES_API_KEY)
+  for (const apiKey of getGoogleMapsApiKeys()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12_000);
+      const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": apiKey,
+          "X-Goog-FieldMask":
+            "places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.googleMapsUri,places.primaryTypeDisplayName,places.rating,places.userRatingCount",
+        },
+        body: JSON.stringify({
+          textQuery,
+          maxResultCount: Math.min(20, Math.max(5, limit)),
+          languageCode: "en",
+        }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (res.ok) {
+        const json: any = await res.json();
+        const places: any[] = Array.isArray(json?.places) ? json.places : [];
+        if (places.length > 0) {
+          const out: EnrichedLeadCandidate[] = places.slice(0, limit).map((p) => {
+            const name = String(p.displayName?.text || "").trim();
+            const phone = extractPublicPhones(
+              String(p.internationalPhoneNumber || p.nationalPhoneNumber || "")
+            )[0] || "";
+            const website = String(p.websiteUri || "").trim();
+            const address = String(p.formattedAddress || location).trim();
+            const ratingNote =
+              p.rating ? `Google Maps ${p.rating}★ (${p.userRatingCount || 0} reviews)` : "Verified on Google Maps";
+            return {
+              company_name: name,
+              contact_name: "",
+              role_title: "Founder / Director / Management",
+              industry: String(p.primaryTypeDisplayName?.text || query).trim(),
+              location: address,
+              phone,
+              email: "",
+              email_verified: false,
+              website,
+              linkedin_url: "",
+              avatar_url: website ? pickSafeAvatarUrl(website) : "",
+              source_url: String(p.googleMapsUri || website || ""),
+              score: phone ? "hot" : "warm",
+              notes: `${ratingNote} • ${address}`,
+              source: "google_maps",
+            };
+          }).filter((l) => Boolean(l.company_name));
+          if (out.length > 0) return { leads: out, provider: "google_maps" };
+        }
+      } else {
+        // Legacy Google Places Text Search + Details fallback if New Places API isn't enabled yet
+        const legCtrl = new AbortController();
+        const legTimer = setTimeout(() => legCtrl.abort(), 12_000);
+        const legRes = await fetch(
+          `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(textQuery)}&key=${encodeURIComponent(apiKey)}`,
+          { signal: legCtrl.signal }
+        ).finally(() => clearTimeout(legTimer));
+        if (legRes.ok) {
+          const legJson: any = await legRes.json();
+          const results: any[] = Array.isArray(legJson?.results) ? legJson.results.slice(0, limit) : [];
+          if (results.length > 0) {
+            const detailed = await Promise.allSettled(
+              results.map(async (r) => {
+                const detRes = await fetch(
+                  `https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(r.place_id)}&fields=name,formatted_address,formatted_phone_number,international_phone_number,website,url,rating,user_ratings_total&key=${encodeURIComponent(apiKey)}`
+                );
+                const detJson: any = detRes.ok ? await detRes.json() : {};
+                return { base: r, detail: detJson?.result || {} };
+              })
+            );
+            const out: EnrichedLeadCandidate[] = [];
+            for (const item of detailed) {
+              if (item.status !== "fulfilled") continue;
+              const { base, detail } = item.value;
+              const name = String(detail.name || base.name || "").trim();
+              if (!name) continue;
+              const phone = extractPublicPhones(
+                String(detail.international_phone_number || detail.formatted_phone_number || "")
+              )[0] || "";
+              const website = String(detail.website || "").trim();
+              const address = String(detail.formatted_address || base.formatted_address || location).trim();
+              out.push({
+                company_name: name,
+                contact_name: "",
+                role_title: "Founder / Director / Management",
+                industry: query,
+                location: address,
+                phone,
+                email: "",
+                email_verified: false,
+                website,
+                linkedin_url: "",
+                avatar_url: website ? pickSafeAvatarUrl(website) : "",
+                source_url: String(detail.url || website || ""),
+                score: phone ? "hot" : "warm",
+                notes: `${detail.rating ? `Google Maps ${detail.rating}★` : "Google Maps"} • ${address}`,
+                source: "google_maps",
+              });
+            }
+            if (out.length > 0) return { leads: out, provider: "google_maps" };
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn("[LeadEnrich] Google Places attempt failed:", err?.message);
+    }
+  }
+
+  // 2. Serper.dev Google Maps API (SERPER_API_KEY)
+  for (const serperKey of getSerperApiKeys()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12_000);
+      const res = await fetch("https://google.serper.dev/maps", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": serperKey,
+        },
+        body: JSON.stringify({ q: textQuery }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (res.ok) {
+        const json: any = await res.json();
+        const places: any[] = Array.isArray(json?.places) ? json.places : [];
+        if (places.length > 0) {
+          const out: EnrichedLeadCandidate[] = places
+            .slice(0, limit)
+            .map((p) => {
+              const name = String(p.title || "").trim();
+              const phone = extractPublicPhones(String(p.phoneNumber || ""))[0] || "";
+              const website = String(p.website || "").trim();
+              const address = String(p.address || location).trim();
+              return {
+                company_name: name,
+                contact_name: "",
+                role_title: "Founder / Director / Management",
+                industry: String(p.type || p.category || query).trim(),
+                location: address,
+                phone,
+                email: "",
+                email_verified: false,
+                website,
+                linkedin_url: "",
+                avatar_url: website ? pickSafeAvatarUrl(website) : "",
+                source_url: website || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address}`)}`,
+                score: phone ? "hot" : "warm",
+                notes: `${p.rating ? `Google Maps ${p.rating}★ (${p.ratingCount || 0})` : "Google Maps"} • ${address}`,
+                source: "google_maps",
+              };
+            })
+            .filter((l) => Boolean(l.company_name));
+          if (out.length > 0) return { leads: out, provider: "google_maps_serper" };
+        }
+      }
+    } catch (err: any) {
+      console.warn("[LeadEnrich] Serper Google Maps attempt failed:", err?.message);
+    }
+  }
+
+  return { leads: [], provider: null };
+}
+
 // ─── Free OpenStreetMap Business Directory Discovery (Nominatim + Overpass) ─
 const OSM_CATEGORY_MAP: Array<{ keywords: RegExp; tags: string[]; label: string }> = [
   { keywords: /hotel|hospitality|resort|guest|lodge/i, tags: ['tourism~"hotel|guest_house|resort"'], label: "Hospitality" },
@@ -669,8 +887,36 @@ async function searchDuckDuckGoHtml(query: string, limit = 8): Promise<SearchHit
   }
 }
 
-// ─── Unified Search Provider (Firecrawl Cloud -> SearXNG -> DuckDuckGo) ─────
+// ─── Unified Search Provider (Serper Google -> Firecrawl -> SearXNG -> DuckDuckGo) ─
 export async function searchWebLeads(query: string, limit = 8): Promise<SearchHit[]> {
+  for (const serperKey of getSerperApiKeys()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
+      const res = await fetch("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": serperKey,
+        },
+        body: JSON.stringify({ q: query, num: limit }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+      if (res.ok) {
+        const json: any = await res.json();
+        const organic: any[] = Array.isArray(json?.organic) ? json.organic : [];
+        if (organic.length > 0) {
+          return organic.slice(0, limit).map((r) => ({
+            url: String(r.link || ""),
+            title: String(r.title || ""),
+            description: String(r.snippet || ""),
+            sourceEngine: "google_search",
+          })).filter((r) => r.url);
+        }
+      }
+    } catch {}
+  }
+
   if (getFirecrawlApiKeys().length > 0) {
     try {
       const json = await firecrawlFetch("/v1/search", {
@@ -796,27 +1042,36 @@ export async function discoverEnrichedLeads(params: {
 
   const sourcesUsed = new Set<string>();
 
-  // Stage 1: Run Web Search (Firecrawl/SearXNG/DDG), Public LinkedIn Search, & OSM Business Directory in parallel!
-  const [webCompanyHits, linkedinHits, osmLeads] = await Promise.all([
+  // Stage 1: Run Google Maps first, plus Web Search & Public LinkedIn Search in parallel!
+  const [googleMapsRes, webCompanyHits, linkedinHits] = await Promise.all([
+    searchGoogleMapsBusinesses(coreQuery, location, 10),
     searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 6),
     searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 6),
-    searchOsmBusinesses(coreQuery, location, 8),
   ]);
 
-  if (osmLeads.length > 0) sourcesUsed.add("openstreetmap");
+  let directoryLeads = googleMapsRes.leads;
+  if (googleMapsRes.provider) sourcesUsed.add(googleMapsRes.provider);
+
+  // Automatic OpenStreetMap fallback if Google Maps isn't configured or returned < 3 leads
+  if (directoryLeads.length < 3) {
+    const osmFallback = await searchOsmBusinesses(coreQuery, location, 8);
+    if (osmFallback.length > 0) {
+      sourcesUsed.add("openstreetmap_fallback");
+      directoryLeads = [...directoryLeads, ...osmFallback];
+    }
+  }
+
   webCompanyHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
   linkedinHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
 
-  // Stage 2: Deep-crawl top unique company websites (both from web search & OSM directory)
+  // Stage 2: Deep-crawl top unique company websites (both from Google Maps/OSM & web search)
   const websiteQueue: string[] = [];
+  for (const dl of directoryLeads) {
+    if (dl.website) websiteQueue.push(dl.website);
+  }
   for (const hit of webCompanyHits) {
     if (!/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|wikipedia\.org/i.test(hit.url)) {
       websiteQueue.push(hit.url);
-    }
-  }
-  for (const ol of osmLeads) {
-    if (ol.website && (!ol.phone || !ol.email)) {
-      websiteQueue.push(ol.website);
     }
   }
 
@@ -826,7 +1081,7 @@ export async function discoverEnrichedLeads(params: {
     if (d && !uniqueDomains.has(d)) uniqueDomains.set(d, u);
   }
 
-  const crawlTargets = Array.from(uniqueDomains.values()).slice(0, 6);
+  const crawlTargets = Array.from(uniqueDomains.values()).slice(0, 8);
   const crawledMap = new Map<string, DeepCrawlResult>();
   if (crawlTargets.length > 0) {
     const crawled = await Promise.allSettled(crawlTargets.map((u) => crawlCompanySiteDeep(u)));
@@ -839,7 +1094,7 @@ export async function discoverEnrichedLeads(params: {
     }
   }
 
-  // Merge deep-crawled contacts into OSM leads
+  // Merge deep-crawled emails, decision-makers & WhatsApp numbers into Google Maps / OSM leads
   const finalLeads: EnrichedLeadCandidate[] = [];
   const seenKeys = new Set<string>();
 
@@ -850,19 +1105,19 @@ export async function discoverEnrichedLeads(params: {
     finalLeads.push(lead);
   };
 
-  for (const ol of osmLeads) {
-    const d = getDomainFromUrl(ol.website);
+  for (const dl of directoryLeads) {
+    const d = getDomainFromUrl(dl.website);
     const deep = d ? crawledMap.get(d) : undefined;
-    const phone = ol.phone || deep?.phones[0] || "";
-    const email = ol.email || deep?.emails[0] || "";
-    const contactName = ol.contact_name || deep?.decisionMakers[0]?.name || "";
-    const roleTitle = deep?.decisionMakers[0]?.role || ol.role_title;
-    const linkedinUrl = ol.linkedin_url || deep?.linkedinUrls[0] || "";
-    const avatarUrl = deep?.avatarUrl || ol.avatar_url;
-    const emailVerified = email ? await verifyEmailDomain(email) : ol.email_verified;
+    const phone = dl.phone || deep?.phones[0] || "";
+    const email = dl.email || deep?.emails[0] || "";
+    const contactName = dl.contact_name || deep?.decisionMakers[0]?.name || "";
+    const roleTitle = deep?.decisionMakers[0]?.role || dl.role_title;
+    const linkedinUrl = dl.linkedin_url || deep?.linkedinUrls[0] || "";
+    const avatarUrl = deep?.avatarUrl || dl.avatar_url;
+    const emailVerified = email ? await verifyEmailDomain(email) : dl.email_verified;
 
     pushUniqueLead({
-      ...ol,
+      ...dl,
       contact_name: contactName,
       role_title: roleTitle,
       phone,
@@ -872,8 +1127,9 @@ export async function discoverEnrichedLeads(params: {
       avatar_url: avatarUrl,
       score: phone && email ? "hot" : phone || email ? "warm" : "cold",
       enrichment_data: {
-        allPhonesFound: Array.from(new Set([ol.phone, ...(deep?.phones || [])].filter(Boolean))),
-        allEmailsFound: Array.from(new Set([ol.email, ...(deep?.emails || [])].filter(Boolean))),
+        allPhonesFound: Array.from(new Set([dl.phone, ...(deep?.phones || [])].filter(Boolean))),
+        allEmailsFound: Array.from(new Set([dl.email, ...(deep?.emails || [])].filter(Boolean))),
+        allLinkedInFound: deep?.linkedinUrls || [],
         providers: Array.from(sourcesUsed),
       },
     });
@@ -1086,13 +1342,22 @@ export async function enrichSingleLead(lead: {
   let roleTitle = (lead.role_title || "").trim();
   let evidenceText = "";
 
-  // 1. If website is missing, search the web & OSM first to find the company's official website & LinkedIn
+  // 1. Query Google Maps (if configured), Web Search, & Public LinkedIn in parallel
   const loc = lead.location || "";
   const roleHint = lead.role_title || '"Founder" OR "Director" OR "HR" OR "CEO"';
-  const [webHits, liHits] = await Promise.all([
+  const [gmRes, webHits, liHits] = await Promise.all([
+    !lead.phone || !website
+      ? searchGoogleMapsBusinesses(lead.company_name, loc, 2)
+      : Promise.resolve({ leads: [], provider: null }),
     searchWebLeads(`"${lead.company_name}" ${loc} official website contact email phone`, 4),
     searchWebLeads(`site:linkedin.com/in "${lead.company_name}" (${roleHint})`, 4),
   ]);
+
+  if (gmRes.leads[0]) {
+    if (gmRes.leads[0].phone) foundPhones.add(gmRes.leads[0].phone);
+    if (!website && gmRes.leads[0].website) website = gmRes.leads[0].website;
+    if (!sourceUrl && gmRes.leads[0].source_url) sourceUrl = gmRes.leads[0].source_url;
+  }
 
   for (const hit of webHits) {
     if (!website && !/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com/i.test(hit.url)) {
