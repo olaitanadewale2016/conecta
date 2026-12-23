@@ -61,6 +61,8 @@ async function ensureLeadAgentTables() {
       id SERIAL PRIMARY KEY,
       user_id VARCHAR NOT NULL UNIQUE,
       business_name TEXT DEFAULT '',
+      sender_name TEXT DEFAULT '',
+      sender_title TEXT DEFAULT '',
       website_url TEXT DEFAULT '',
       instructions TEXT DEFAULT '',
       use_knowledge_base BOOLEAN DEFAULT true,
@@ -80,6 +82,8 @@ async function ensureLeadAgentTables() {
     CREATE TABLE IF NOT EXISTS ai_lead_agents (
       id SERIAL PRIMARY KEY,
       user_id VARCHAR NOT NULL,
+      created_by_user_id VARCHAR,
+      sender_name TEXT DEFAULT '',
       name TEXT NOT NULL,
       goal_prompt TEXT NOT NULL,
       target_query TEXT DEFAULT '',
@@ -133,6 +137,10 @@ async function ensureLeadAgentTables() {
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
 
+    ALTER TABLE lead_agent_profiles ADD COLUMN IF NOT EXISTS sender_name TEXT DEFAULT '';
+    ALTER TABLE lead_agent_profiles ADD COLUMN IF NOT EXISTS sender_title TEXT DEFAULT '';
+    ALTER TABLE ai_lead_agents ADD COLUMN IF NOT EXISTS created_by_user_id VARCHAR;
+    ALTER TABLE ai_lead_agents ADD COLUMN IF NOT EXISTS sender_name TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS agent_id INTEGER;
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS linkedin_url TEXT DEFAULT '';
@@ -161,19 +169,35 @@ async function ensureLeadAgentTables() {
   tablesReady = true;
 }
 
-async function getOrCreateProfile(userId: string, fallbackName = "my-business") {
+async function getUserFullName(userId?: string | null, sessionUser?: { firstName?: string; lastName?: string; username?: string } | null): Promise<string> {
+  const fromSess = [sessionUser?.firstName, sessionUser?.lastName].filter(Boolean).join(" ").trim();
+  if (fromSess) return fromSess;
+  if (userId) {
+    try {
+      const r = await pool.query(`SELECT first_name, last_name, username FROM users WHERE id = $1 LIMIT 1`, [userId]);
+      if (r.rows[0]) {
+        const full = [r.rows[0].first_name, r.rows[0].last_name].filter(Boolean).join(" ").trim();
+        if (full) return full;
+        if (r.rows[0].username) return String(r.rows[0].username);
+      }
+    } catch {}
+  }
+  return sessionUser?.username || "";
+}
+
+async function getOrCreateProfile(userId: string, fallbackSlugSeed = "call") {
   await ensureLeadAgentTables();
   const existing = await pool.query(`SELECT * FROM lead_agent_profiles WHERE user_id = $1 LIMIT 1`, [userId]);
   if (existing.rows[0]) return existing.rows[0];
 
-  const baseSlug = slugify(fallbackName) || "call";
+  const baseSlug = slugify(fallbackSlugSeed) || "call";
   const uniqueSlug = `${baseSlug}-${userId.slice(0, 6).toLowerCase()}`;
   const inserted = await pool.query(
     `INSERT INTO lead_agent_profiles (user_id, booking_slug, business_name)
-     VALUES ($1, $2, $3)
+     VALUES ($1, $2, '')
      ON CONFLICT (user_id) DO UPDATE SET updated_at = NOW()
      RETURNING *`,
-    [userId, uniqueSlug, fallbackName]
+    [userId, uniqueSlug]
   );
   return inserted.rows[0];
 }
@@ -205,13 +229,20 @@ export function registerLeadAgentRoutes(app: Express) {
       const entitlement = await isPaidUser(user);
       const ownerId = getOwnerId(user);
       const leadQuota = await checkUserLeadAgentQuota(ownerId, user.role);
-      const profile = await getOrCreateProfile(ownerId, user.firstName || "conecta-user");
+      const profile = await getOrCreateProfile(ownerId, user.firstName || "call");
+      const accountName = await getUserFullName(user.id, user as any);
+      const cleanCompany =
+        profile.business_name && profile.business_name !== "conecta-user" ? profile.business_name : "";
+      const effectiveSenderName = profile.sender_name?.trim() || accountName;
       return res.json({
         success: true,
         entitlement,
         leadQuota,
         data: {
           ...profile,
+          business_name: cleanCompany,
+          effectiveSenderName,
+          effectiveCompanyName: cleanCompany,
           bookingUrl: getEffectiveBookingUrl(req, profile),
           internalBookingUrl: `${(process.env.APP_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "")}/book/${profile.booking_slug}`,
         },
@@ -255,21 +286,25 @@ export function registerLeadAgentRoutes(app: Express) {
       const updated = await pool.query(
         `UPDATE lead_agent_profiles
          SET business_name = $1,
-             website_url = $2,
-             instructions = $3,
-             use_knowledge_base = $4,
-             booking_slug = $5,
-             external_booking_url = $6,
-             meeting_duration_min = $7,
-             meeting_location = $8,
-             slot_start_hour = $9,
-             slot_end_hour = $10,
-             follow_up_delay_hours = $11,
+             sender_name = $2,
+             sender_title = $3,
+             website_url = $4,
+             instructions = $5,
+             use_knowledge_base = $6,
+             booking_slug = $7,
+             external_booking_url = $8,
+             meeting_duration_min = $9,
+             meeting_location = $10,
+             slot_start_hour = $11,
+             slot_end_hour = $12,
+             follow_up_delay_hours = $13,
              updated_at = NOW()
-         WHERE user_id = $12
+         WHERE user_id = $14
          RETURNING *`,
         [
           b.business_name !== undefined ? String(b.business_name).trim() : cur.business_name,
+          b.sender_name !== undefined ? String(b.sender_name).trim() : (cur.sender_name || ""),
+          b.sender_title !== undefined ? String(b.sender_title).trim() : (cur.sender_title || ""),
           b.website_url !== undefined ? String(b.website_url).trim() : cur.website_url,
           b.instructions !== undefined ? String(b.instructions).trim() : cur.instructions,
           b.use_knowledge_base !== undefined ? Boolean(b.use_knowledge_base) : cur.use_knowledge_base,
@@ -1115,7 +1150,15 @@ export function registerLeadAgentRoutes(app: Express) {
       const lead = leadRes.rows[0];
       if (!lead) return res.status(404).json({ success: false, error: "Lead not found" });
 
-      const profile = await getOrCreateProfile(ownerId, user.firstName || "business");
+      const profile = await getOrCreateProfile(ownerId, user.firstName || "call");
+      const senderName =
+        String(req.body?.senderName || profile.sender_name || "").trim() ||
+        (await getUserFullName(user.id, user as any)) ||
+        "our team";
+      const companyName =
+        profile.business_name && profile.business_name !== "conecta-user"
+          ? profile.business_name.trim()
+          : "";
       const bookingUrl = getEffectiveBookingUrl(req, profile);
       const aiConfig = await getActiveAISettingsForChannel(null);
       if (!aiConfig?.apiKey) {
@@ -1127,16 +1170,22 @@ export function registerLeadAgentRoutes(app: Express) {
         [
           {
             role: "system",
-            content: `Write concise, warm, non-spammy B2B WhatsApp outreach messages for a Nigerian/global business. Return ONLY valid JSON:
+            content: `Write concise, warm, non-spammy B2B WhatsApp outreach messages ON BEHALF OF the team member below.
+CRITICAL RULES:
+- Write in FIRST PERSON as the team member (${senderName}${profile.sender_title ? `, ${profile.sender_title}` : ""}).
+- Introduce yourself naturally by name${companyName ? ` and state the company you work for ("I'm ${senderName} from ${companyName}")` : ` (Company is optional/not set — do NOT invent any company name, just speak as "${senderName}")`}.
+- Mention the prospect's company/role, deliver clear value, and invite a quick call using the exact booking link.
+Return ONLY valid JSON:
 {
-  "personalized_message": "First WhatsApp message (under 70 words) mentioning the prospect's company/role, clear value, and inviting a quick call with the booking link.",
-  "follow_up_message": "Short polite follow-up message (under 45 words) sent 48 hours later including the booking link."
+  "personalized_message": "First WhatsApp message (under 70 words) speaking as ${senderName}${companyName ? ` from ${companyName}` : ""}, including the booking link.",
+  "follow_up_message": "Short polite follow-up message (under 45 words) sent later as ${senderName} nudging for a quick call with the booking link."
 }`,
           },
           {
             role: "user",
-            content: `My Business: ${profile.business_name || "Our company"}
-About Us: ${profile.icp_summary?.summary || profile.instructions || "B2B solutions"}
+            content: `Sender Name: ${senderName}${profile.sender_title ? ` (${profile.sender_title})` : ""}
+Sender Company: ${companyName || "(not specified — do not mention a company name)"}
+Offer / Context: ${profile.icp_summary?.summary || profile.instructions || "B2B solutions"}
 Booking Link (MUST include): ${bookingUrl}
 Target Lead: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Team Lead"}) at ${lead.company_name} (${lead.industry || "Business"}, ${lead.location || ""})
 Notes: ${lead.notes || ""}`,
@@ -1380,7 +1429,13 @@ Notes: ${lead.notes || ""}`,
               (await storage.getChannelsByUserId(profile.user_id))[0];
             if (!channel) return;
             const wa = new WhatsAppApiService(channel);
-            const confirmMsg = `Hi ${String(visitorName).trim()}, your ${profile.meeting_duration_min || 30}-min call with ${profile.business_name || "our team"} is confirmed for ${scheduledDate} at ${scheduledTime} (${profile.meeting_location || "WhatsApp Call"}). Looking forward to speaking with you!`;
+            const hostLabel =
+              profile.business_name && profile.business_name !== "conecta-user"
+                ? profile.sender_name
+                  ? `${profile.sender_name} (${profile.business_name})`
+                  : profile.business_name
+                : profile.sender_name || (await getUserFullName(profile.user_id)) || "our team";
+            const confirmMsg = `Hi ${String(visitorName).trim()}, your ${profile.meeting_duration_min || 30}-min call with ${hostLabel} is confirmed for ${scheduledDate} at ${scheduledTime} (${profile.meeting_location || "WhatsApp Call"}). Looking forward to speaking with you!`;
             await wa.sendDirectMessage({
               messaging_product: "whatsapp",
               to: cleanPhone,
@@ -1424,9 +1479,16 @@ Notes: ${lead.notes || ""}`,
         return res.status(400).json({ success: false, error: "No WhatsApp channel connected yet." });
       }
       const profile = await getOrCreateProfile(ownerId, user.firstName || "team");
+      const senderLabel =
+        profile.sender_name?.trim() || (await getUserFullName(user.id, user as any)) || "our team";
+      const companyLabel =
+        profile.business_name && profile.business_name !== "conecta-user"
+          ? profile.business_name.trim()
+          : "";
+      const hostLabel = companyLabel ? `${senderLabel} from ${companyLabel}` : senderLabel;
       const msg =
         String(req.body?.message || "").trim() ||
-        `Hi ${booking.visitor_name}, confirming your upcoming ${profile.meeting_duration_min || 30}-min call with ${profile.business_name || "our team"} on ${booking.scheduled_date} at ${booking.scheduled_time} (${profile.meeting_location || "WhatsApp Call"}). Reply here if you need to reschedule.`;
+        `Hi ${booking.visitor_name}, this is ${hostLabel} confirming your upcoming ${profile.meeting_duration_min || 30}-min call on ${booking.scheduled_date} at ${booking.scheduled_time} (${profile.meeting_location || "WhatsApp Call"}). Reply here if you need to reschedule.`;
 
       const wa = new WhatsAppApiService(channel);
       await wa.sendDirectMessage({
@@ -1546,16 +1608,23 @@ Notes: ${lead.notes || ""}`,
       const autoFollowUp = req.body?.autoFollowUp !== undefined ? Boolean(req.body.autoFollowUp) : true;
       const maxDailySends = Math.max(1, Math.min(50, Number(req.body?.maxDailySends ?? 15)));
 
+      const agentSenderName =
+        String(req.body?.senderName || profile.sender_name || "").trim() ||
+        (await getUserFullName(user.id, user as any)) ||
+        "";
+
       const inserted = await pool.query(
         `INSERT INTO ai_lead_agents (
-           user_id, name, goal_prompt, target_query, target_location, target_roles,
+           user_id, created_by_user_id, sender_name, name, goal_prompt, target_query, target_location, target_roles,
            message_tone, status, auto_find_leads, auto_verify_whatsapp, auto_send_outreach,
            auto_follow_up, follow_up_delay_hours, max_daily_sends, next_run_at
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11,$12,$13, NOW() + interval '6 hours')
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active',$10,$11,$12,$13,$14,$15, NOW() + interval '6 hours')
          RETURNING *`,
         [
           ownerId,
+          user.id,
+          agentSenderName,
           name,
           goalPrompt,
           targetQuery,
@@ -1803,8 +1872,17 @@ async function executeAgentCycle(
     }
   }
 
-  // 2. Prepare personalized messages + follow-ups for this agent's leads missing copy
+  // 2. Prepare personalized messages + follow-ups on the team member's behalf
   const aiConfig = await getActiveAISettingsForChannel(null);
+  const effectiveSender =
+    String(agent.sender_name || profile.sender_name || "").trim() ||
+    (await getUserFullName(agent.created_by_user_id || ownerId)) ||
+    "our team";
+  const effectiveCompany =
+    profile.business_name && profile.business_name !== "conecta-user"
+      ? profile.business_name.trim()
+      : "";
+
   if (aiConfig?.apiKey) {
     const needCopy = (
       await pool.query(
@@ -1824,15 +1902,21 @@ async function executeAgentCycle(
           [
             {
               role: "system",
-              content: `Write concise B2B WhatsApp outreach messages with tone "${agent.message_tone || "consultative"}". Return ONLY JSON:
+              content: `Write concise B2B WhatsApp outreach messages ON BEHALF OF the team member with tone "${agent.message_tone || "consultative"}".
+CRITICAL RULES:
+- Speak in FIRST PERSON as ${effectiveSender}${profile.sender_title ? ` (${profile.sender_title})` : ""}.
+- Introduce yourself naturally by name${effectiveCompany ? ` and state the company you work for ("I'm ${effectiveSender} from ${effectiveCompany}")` : ` (Company not specified — do NOT invent any company name, just address as "${effectiveSender}")`}.
+- Mention the prospect's company/role, align with the goal, and include the booking link.
+Return ONLY JSON:
 {
-  "personalized_message": "First WhatsApp opener under 65 words mentioning the prospect's company/role, aligned with the agent goal, inviting a quick call with the booking link.",
-  "follow_up_message": "Polite follow-up under 45 words nudging to pick a call slot on the booking link."
+  "personalized_message": "First WhatsApp opener under 65 words speaking as ${effectiveSender}${effectiveCompany ? ` from ${effectiveCompany}` : ""}, with booking link.",
+  "follow_up_message": "Polite follow-up under 45 words as ${effectiveSender} nudging to pick a call slot on the booking link."
 }`,
             },
             {
               role: "user",
-              content: `My Business: ${profile.business_name || "Our company"}
+              content: `Sender Name: ${effectiveSender}
+Sender Company: ${effectiveCompany || "(not specified)"}
 Agent Goal: ${agent.goal_prompt}
 Booking Link (MUST include): ${bookingUrl}
 Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executive"}) at ${lead.company_name} (${lead.industry || ""})`,
