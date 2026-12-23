@@ -148,7 +148,7 @@ res.json({
           articles: (articlesMap.get(cat.id) || []).map(article => ({
             id: article.id,
             title: article.title,
-            preview: article.content.replace(/<[^>]*>/g, '').substring(0, 150) + '...',
+            preview: String(article.content || '').replace(/<[^>]*>/g, '').substring(0, 150) + '...',
           })),
           subcategories: processCategoryTree(cat.subcategories || [])
         }));

@@ -83,6 +83,92 @@ function normalizeGeminiEndpoint(endpoint?: string | null): string {
   return base;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Gemini API Key Round-Robin Pool + Silent Failover + Per-Key Cooldown
+// Supports:
+//   - Comma-separated DB key or GEMINI_API_KEYS=k1,k2,k3
+//   - GEMINI_API_KEY + GEMINI_API_KEY_1..GEMINI_API_KEY_20
+// Automatically rolls to the next healthy key on 429 / quota / 5xx and wraps
+// smoothly back to earlier keys once their cooldown expires.
+// ─────────────────────────────────────────────────────────────────────────────
+let geminiRoundRobinIndex = 0;
+const geminiKeyCooldownUntil = new Map<string, number>();
+
+export function getGeminiApiKeyPool(primaryKey?: string | null): string[] {
+  const candidates: string[] = [];
+  const pushSplit = (raw?: string | null) => {
+    if (!raw) return;
+    for (const part of String(raw).split(/[,;\n\r]+/)) {
+      const clean = part.trim();
+      if (clean && !candidates.includes(clean)) {
+        candidates.push(clean);
+      }
+    }
+  };
+
+  pushSplit(primaryKey);
+  pushSplit(process.env.GEMINI_API_KEYS);
+  pushSplit(process.env.GEMINI_API_KEY);
+  for (let i = 1; i <= 20; i++) {
+    pushSplit(process.env[`GEMINI_API_KEY_${i}`]);
+  }
+  return candidates;
+}
+
+export function getOrderedGeminiKeysForAttempt(primaryKey?: string | null): string[] {
+  const pool = getGeminiApiKeyPool(primaryKey);
+  if (pool.length <= 1) return pool;
+
+  const now = Date.now();
+  const start = geminiRoundRobinIndex % pool.length;
+  geminiRoundRobinIndex = (geminiRoundRobinIndex + 1) % pool.length;
+
+  const rotated = [...pool.slice(start), ...pool.slice(0, start)];
+  const healthy = rotated.filter((k) => (geminiKeyCooldownUntil.get(k) ?? 0) <= now);
+  const cooling = rotated
+    .filter((k) => (geminiKeyCooldownUntil.get(k) ?? 0) > now)
+    .sort((a, b) => (geminiKeyCooldownUntil.get(a) ?? 0) - (geminiKeyCooldownUntil.get(b) ?? 0));
+
+  // Always try healthy keys first in round-robin order; if all are cooling,
+  // still attempt the soonest-to-recover key as a last resort.
+  return healthy.length > 0 ? healthy : cooling;
+}
+
+export function markGeminiKeyFailure(key: string, status: number, errorText = ""): boolean {
+  const shouldRotate =
+    status === 429 ||
+    status === 403 ||
+    status === 401 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504;
+
+  if (!shouldRotate) return false;
+
+  const lower = String(errorText || "").toLowerCase();
+  let cooldownMs = 65_000; // Default 65s for per-minute (RPM) 429 resets
+  if (status === 429 && (lower.includes("perday") || lower.includes("daily") || lower.includes("rpd"))) {
+    cooldownMs = 15 * 60_000; // 15m cooldown for daily quota exhaustion
+  } else if (status === 401 || status === 403) {
+    cooldownMs = 10 * 60_000; // 10m cooldown for invalid/restricted key
+  } else if (status >= 500) {
+    cooldownMs = 30_000; // 30s cooldown for transient Gemini overload
+  }
+
+  geminiKeyCooldownUntil.set(key, Date.now() + cooldownMs);
+  return true;
+}
+
+export function markGeminiKeySuccess(key: string): void {
+  geminiKeyCooldownUntil.delete(key);
+}
+
+export function resetGeminiKeyPoolStateForTests(): void {
+  geminiRoundRobinIndex = 0;
+  geminiKeyCooldownUntil.clear();
+}
+
 export async function generateAICompletion(
   config: AIConfigInput,
   messages: AIMessage[],
@@ -113,16 +199,47 @@ export async function generateAICompletion(
 
   try {
     if (provider === "google") {
-      return await callGemini(
-        messages,
-        apiKey,
-        model,
-        normalizeGeminiEndpoint(config.endpoint),
-        Number.isFinite(temperature) ? temperature : 0.7,
-        Number.isFinite(maxTokens) ? maxTokens : 2048,
-        options?.jsonMode,
-        controller.signal
-      );
+      const keyPool = getOrderedGeminiKeysForAttempt(apiKey);
+      const totalKeys = getGeminiApiKeyPool(apiKey).length;
+      if (keyPool.length === 0) {
+        throw new Error("No Gemini API key configured");
+      }
+
+      const geminiEndpoint = normalizeGeminiEndpoint(config.endpoint);
+      const safeTemp = Number.isFinite(temperature) ? temperature : 0.7;
+      const safeMaxTokens = Number.isFinite(maxTokens) ? maxTokens : 2048;
+      let lastError: Error | null = null;
+
+      for (let i = 0; i < keyPool.length; i++) {
+        const currentKey = keyPool[i];
+        try {
+          const result = await callGemini(
+            messages,
+            currentKey,
+            model,
+            geminiEndpoint,
+            safeTemp,
+            safeMaxTokens,
+            options?.jsonMode,
+            controller.signal
+          );
+          markGeminiKeySuccess(currentKey);
+          return result;
+        } catch (err: any) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          const status = Number(err?.statusCode || 0);
+          const rotated = markGeminiKeyFailure(currentKey, status, lastError.message);
+          if (rotated && i < keyPool.length - 1) {
+            console.warn(
+              `[Gemini RR] Key slot #${i + 1}/${totalKeys} hit HTTP ${status || "error"} — silently failing over to next key`
+            );
+            continue;
+          }
+          if (!rotated) throw lastError;
+        }
+      }
+
+      throw lastError || new Error("All Gemini API keys are temporarily unavailable");
     }
 
     if (provider === "anthropic") {
@@ -247,7 +364,9 @@ async function callGemini(
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Gemini error (${response.status}): ${errText.slice(0, 300)}`);
+    const err: any = new Error(`Gemini error (${response.status}): ${errText.slice(0, 300)}`);
+    err.statusCode = response.status;
+    throw err;
   }
 
   const data = (await response.json()) as any;
@@ -340,10 +459,11 @@ export async function getActiveAISettingsForChannel(
     .limit(1);
   if (anyActive?.apiKey) return anyActive;
 
-  if (process.env.GEMINI_API_KEY) {
+  const firstEnvGeminiKey = getGeminiApiKeyPool()[0];
+  if (firstEnvGeminiKey) {
     return {
       provider: "google",
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey: firstEnvGeminiKey,
       model: process.env.GEMINI_MODEL || AI_PROVIDER_DEFAULTS.google.model,
       endpoint: AI_PROVIDER_DEFAULTS.google.endpoint,
       temperature: "0.7",

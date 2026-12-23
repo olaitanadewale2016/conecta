@@ -23,6 +23,8 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_API_KEYS
+        sync: false
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: PAYSTACK_PUBLIC_KEY

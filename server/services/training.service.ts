@@ -27,6 +27,9 @@ import {
 } from "@shared/schema";
 import {
   getActiveAISettingsForChannel,
+  getOrderedGeminiKeysForAttempt,
+  markGeminiKeyFailure,
+  markGeminiKeySuccess,
   normalizeAIProvider,
 } from "./ai.service";
 
@@ -86,24 +89,37 @@ async function generateEmbedding(
       .replace(/\/+$/, "")
       .replace(/\/openai$/, "");
     const apiBase = /\/v1(beta|alpha)?$/.test(base) ? base : `${base}/v1beta`;
-    const url = `${apiBase}/models/text-embedding-004:embedContent?key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "models/text-embedding-004",
-        content: { parts: [{ text: input }] },
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`Gemini embedding HTTP ${res.status}`);
+    const keyPool = getOrderedGeminiKeysForAttempt(config.apiKey);
+    let lastErr: Error | null = null;
+
+    for (let i = 0; i < keyPool.length; i++) {
+      const currentKey = keyPool[i];
+      const url = `${apiBase}/models/text-embedding-004:embedContent?key=${encodeURIComponent(currentKey)}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "models/text-embedding-004",
+          content: { parts: [{ text: input }] },
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        lastErr = new Error(`Gemini embedding HTTP ${res.status}`);
+        const rotated = markGeminiKeyFailure(currentKey, res.status, errText);
+        if (rotated && i < keyPool.length - 1) continue;
+        throw lastErr;
+      }
+      const data: any = await res.json();
+      const values = data?.embedding?.values;
+      if (!Array.isArray(values) || values.length === 0) {
+        throw new Error("Gemini embedding returned empty vector");
+      }
+      markGeminiKeySuccess(currentKey);
+      return values;
     }
-    const data: any = await res.json();
-    const values = data?.embedding?.values;
-    if (!Array.isArray(values) || values.length === 0) {
-      throw new Error("Gemini embedding returned empty vector");
-    }
-    return values;
+
+    throw lastErr || new Error("No Gemini API key available for embeddings");
   }
 
   const response = await config.openaiClient!.embeddings.create({

@@ -37,6 +37,13 @@ import {
   formatMetaMessageResponse,
   renderTemplateTextForTransport,
 } from "../services/whatsapp-transport/transport-dispatcher.service";
+import {
+  getGeminiApiKeyPool,
+  getOrderedGeminiKeysForAttempt,
+  markGeminiKeyFailure,
+  markGeminiKeySuccess,
+  resetGeminiKeyPoolStateForTests,
+} from "../services/ai.service";
 
 describe("Currency registry & responsive gateway switching", () => {
   it("defaults to NGN and renders Naira symbol ₦", () => {
@@ -309,5 +316,48 @@ describe("Baileys unified transport helpers", () => {
     expect(getCachedJidExists(sid, "2348099998888")).toBe(null);
     setCachedJidExists(sid, "2348099998888", false);
     expect(getCachedJidExists(sid, "2348099998888")).toBe(false);
+  });
+});
+
+describe("Gemini API key round-robin rotation & silent failover", () => {
+  it("deduplicates keys from DB, GEMINI_API_KEYS, and numbered env vars and rotates cleanly", () => {
+    resetGeminiKeyPoolStateForTests();
+    const prevKeys = process.env.GEMINI_API_KEYS;
+    const prevK1 = process.env.GEMINI_API_KEY;
+    const prevK2 = process.env.GEMINI_API_KEY_2;
+
+    try {
+      process.env.GEMINI_API_KEYS = "key_b, key_c, key_b";
+      process.env.GEMINI_API_KEY = "key_a";
+      process.env.GEMINI_API_KEY_2 = "key_d";
+
+      const pool = getGeminiApiKeyPool("key_a, key_b");
+      expect(pool).toEqual(["key_a", "key_b", "key_c", "key_d"]);
+
+      const attempt1 = getOrderedGeminiKeysForAttempt("key_a, key_b");
+      const attempt2 = getOrderedGeminiKeysForAttempt("key_a, key_b");
+      const attempt3 = getOrderedGeminiKeysForAttempt("key_a, key_b");
+      expect(attempt1[0]).toBe("key_a");
+      expect(attempt2[0]).toBe("key_b");
+      expect(attempt3[0]).toBe("key_c");
+
+      // Simulate 429 cooldown on key_d; it should be skipped automatically
+      expect(markGeminiKeyFailure("key_d", 429, "RESOURCE_EXHAUSTED")).toBe(true);
+      const after429 = getOrderedGeminiKeysForAttempt("key_a, key_b");
+      expect(after429).not.toContain("key_d");
+
+      // Recovery clears cooldown
+      markGeminiKeySuccess("key_d");
+      const afterRecovery = getOrderedGeminiKeysForAttempt("key_a, key_b");
+      expect(afterRecovery).toContain("key_d");
+    } finally {
+      if (prevKeys === undefined) delete process.env.GEMINI_API_KEYS;
+      else process.env.GEMINI_API_KEYS = prevKeys;
+      if (prevK1 === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevK1;
+      if (prevK2 === undefined) delete process.env.GEMINI_API_KEY_2;
+      else process.env.GEMINI_API_KEY_2 = prevK2;
+      resetGeminiKeyPoolStateForTests();
+    }
   });
 });
