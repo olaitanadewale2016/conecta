@@ -2675,32 +2675,51 @@ async executeReminder({
     });
     if (!channel) throw new Error('Channel not found');
 
-    const payload = {
-      messaging_product: "whatsapp",
-      to: conversation.contactPhone,
-      type: "location",
-      location: {
+    const { getActiveBaileysSessionForChannel, dispatchLocationMessage, formatMetaMessageResponse } =
+      await import('./whatsapp-transport/transport-dispatcher.service');
+    const baileysSession = await getActiveBaileysSessionForChannel(channel);
+
+    let result: any;
+    if (baileysSession) {
+      const sendRes = await dispatchLocationMessage(baileysSession.id, {
+        to: conversation.contactPhone,
         latitude: parseFloat(latitude),
         longitude: parseFloat(longitude),
-        name: locationName || undefined,
-        address: locationAddress || undefined,
-      },
-    };
-
-    const response = await fetch(
-      `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${channel.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
+        name: locationName ? this.replaceVariables(String(locationName), context.variables) : undefined,
+        address: locationAddress ? this.replaceVariables(String(locationAddress), context.variables) : undefined,
+      });
+      if (!sendRes.success) {
+        throw new Error(sendRes.error || 'Failed to send location via WhatsApp');
       }
-    );
+      result = formatMetaMessageResponse(conversation.contactPhone, sendRes.messageId, 'baileys');
+    } else {
+      const payload = {
+        messaging_product: "whatsapp",
+        to: conversation.contactPhone,
+        type: "location",
+        location: {
+          latitude: parseFloat(latitude),
+          longitude: parseFloat(longitude),
+          name: locationName || undefined,
+          address: locationAddress || undefined,
+        },
+      };
 
-    const result = await response.json();
-    if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+      const response = await fetch(
+        `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${channel.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      result = await response.json();
+      if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+    }
 
     const locationText = `📍 ${locationName || 'Location'}: ${latitude}, ${longitude}`;
     await storage.createMessage({
@@ -2732,42 +2751,78 @@ async executeReminder({
 
     const bodyText = this.replaceVariables(message, context.variables);
 
-    const payload = {
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: conversation.contactPhone,
-      type: "interactive",
-      interactive: {
-        type: "list",
-        body: { text: truncateInteractiveBody(bodyText, node?.id) },
-        action: {
-          button: listButtonText || "View Options",
-          sections: listSections.map((section: any) => ({
-            title: section.title,
-            rows: section.rows.map((row: any) => ({
-              id: row.id || `row_${Math.random().toString(36).slice(2, 8)}`,
-              title: row.title,
-              ...(row.description ? { description: row.description } : {}),
-            })),
-          })),
-        },
-      },
-    };
+    const { getActiveBaileysSessionForChannel, dispatchTextMessage, dispatchPollMessage, formatMetaMessageResponse } =
+      await import('./whatsapp-transport/transport-dispatcher.service');
+    const baileysSession = await getActiveBaileysSessionForChannel(channel);
 
-    const response = await fetch(
-      `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${channel.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
+    let result: any;
+    if (baileysSession) {
+      const optionTitles = listSections
+        .flatMap((section: any) => (Array.isArray(section?.rows) ? section.rows : []))
+        .map((row: any) => String(row?.title || '').trim())
+        .filter(Boolean);
+      const uniqueOptions = Array.from(new Set(optionTitles)).slice(0, 12);
+
+      if (uniqueOptions.length >= 2) {
+        const pollRes = await dispatchPollMessage(baileysSession.id, {
+          to: conversation.contactPhone,
+          name: bodyText.slice(0, 255),
+          values: uniqueOptions,
+          selectableCount: 1,
+        });
+        if (!pollRes.success) {
+          throw new Error(pollRes.error || 'Failed to send interactive list via WhatsApp');
+        }
+        result = formatMetaMessageResponse(conversation.contactPhone, pollRes.messageId, 'baileys');
+      } else {
+        const fallbackLines = uniqueOptions.map((opt, idx) => `${idx + 1}. *${opt}*`).join('\n');
+        const textRes = await dispatchTextMessage(baileysSession.id, {
+          to: conversation.contactPhone,
+          text: fallbackLines ? `${bodyText}\n\n${fallbackLines}` : bodyText,
+        });
+        if (!textRes.success) {
+          throw new Error(textRes.error || 'Failed to send list message via WhatsApp');
+        }
+        result = formatMetaMessageResponse(conversation.contactPhone, textRes.messageId, 'baileys');
       }
-    );
+    } else {
+      const payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: conversation.contactPhone,
+        type: "interactive",
+        interactive: {
+          type: "list",
+          body: { text: truncateInteractiveBody(bodyText, node?.id) },
+          action: {
+            button: listButtonText || "View Options",
+            sections: listSections.map((section: any) => ({
+              title: section.title,
+              rows: section.rows.map((row: any) => ({
+                id: row.id || `row_${Math.random().toString(36).slice(2, 8)}`,
+                title: row.title,
+                ...(row.description ? { description: row.description } : {}),
+              })),
+            })),
+          },
+        },
+      };
 
-    const result = await response.json();
-    if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+      const response = await fetch(
+        `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${channel.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      result = await response.json();
+      if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+    }
 
     await storage.createMessage({
       conversationId: context.conversationId,
@@ -2864,28 +2919,47 @@ async executeReminder({
           ...(caption && mediaType !== 'audio' ? { caption } : {}),
         };
 
-    const payload: any = {
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: conversation.contactPhone,
-      type: mediaType,
-      [mediaType]: mediaPayload,
-    };
+    const { getActiveBaileysSessionForChannel, dispatchMediaMessage, formatMetaMessageResponse } =
+      await import('./whatsapp-transport/transport-dispatcher.service');
+    const baileysSession = await getActiveBaileysSessionForChannel(channel);
 
-    const response = await fetch(
-      `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${channel.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
+    let result: any;
+    if (baileysSession && mediaUrl) {
+      const sendRes = await dispatchMediaMessage(baileysSession.id, {
+        to: conversation.contactPhone,
+        mediaUrl,
+        mediaType: (['image', 'video', 'audio', 'document'].includes(mediaType) ? mediaType : 'image') as any,
+        caption: caption && mediaType !== 'audio' ? caption : undefined,
+        fileName: mediaFileName || undefined,
+      });
+      if (!sendRes.success) {
+        throw new Error(sendRes.error || 'Failed to send media via WhatsApp');
       }
-    );
+      result = formatMetaMessageResponse(conversation.contactPhone, sendRes.messageId, 'baileys');
+    } else {
+      const payload: any = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: conversation.contactPhone,
+        type: mediaType,
+        [mediaType]: mediaPayload,
+      };
 
-    const result = await response.json();
-    if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+      const response = await fetch(
+        `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${channel.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      result = await response.json();
+      if (!response.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+    }
 
     await storage.createMessage({
       conversationId: context.conversationId,
@@ -2911,8 +2985,11 @@ async executeReminder({
     });
     if (!channel) throw new Error('Channel not found');
 
+    const { getActiveBaileysSessionForChannel } =
+      await import('./whatsapp-transport/transport-dispatcher.service');
+    const baileysSession = await getActiveBaileysSessionForChannel(channel);
     const lastMsgId = context.triggerData?.messageId;
-    if (lastMsgId) {
+    if (lastMsgId && !baileysSession) {
       await fetch(
         `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${channel.phoneNumberId}/messages`,
         {

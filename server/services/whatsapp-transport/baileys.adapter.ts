@@ -35,6 +35,7 @@ import {
   sleep,
 } from "./anti-ban-safety";
 import {
+  SendLocationPayload,
   SendMediaPayload,
   SendMediaStatusPayload,
   SendPollPayload,
@@ -1246,6 +1247,68 @@ export async function sendBaileysPollMessage(
         success: false,
         provider: "baileys",
         error: err?.message || "Failed to send poll via Baileys",
+        rateLimited,
+        loggedOut,
+      };
+    }
+  });
+}
+
+export async function sendBaileysLocationMessage(
+  sessionId: string,
+  payload: SendLocationPayload
+): Promise<TransportSendResult> {
+  return runWithSessionMutex(sessionId, async () => {
+    try {
+      const entry = await getConnectedSocket(sessionId);
+      const settings = await getStatusProviderSettings();
+      const target = await resolveOutboundTargetJid(entry, payload.to, true);
+      const { jid, digits } = target;
+
+      if (isRecipientOptedOut(sessionId, digits)) {
+        return {
+          success: false,
+          provider: "baileys",
+          error: `Skipped ${digits}: recipient opted out (STOP).`,
+        };
+      }
+
+      if (!target.registered) {
+        return {
+          success: false,
+          provider: "baileys",
+          error: `Skipped ${digits}: number is not registered on WhatsApp.`,
+        };
+      }
+
+      await enforceOutboundDmPacing(sessionId, settings);
+
+      const sent = await entry.sock.sendMessage(jid, {
+        location: {
+          degreesLatitude: Number(payload.latitude),
+          degreesLongitude: Number(payload.longitude),
+          name: payload.name || undefined,
+          address: payload.address || undefined,
+        },
+      });
+
+      await recordSessionSendSuccess(sessionId, "message");
+      return {
+        success: true,
+        provider: "baileys",
+        messageId: sent?.key?.id,
+      };
+    } catch (err: any) {
+      const rateLimited = isRateLimitError(err);
+      const loggedOut = err?.output?.statusCode === 401 || err?.output?.statusCode === 403;
+      await recordSessionSendError(sessionId, err?.message || "Location send failed", {
+        rateLimited,
+        loggedOut,
+      });
+      return {
+        success: false,
+        provider: "baileys",
+        error: err?.message || "Failed to send location via Baileys",
         rateLimited,
         loggedOut,
       };

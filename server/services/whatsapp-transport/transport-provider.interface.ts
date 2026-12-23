@@ -24,6 +24,14 @@ export interface SendPollPayload {
   selectableCount?: number;
 }
 
+export interface SendLocationPayload {
+  to: string;
+  latitude: number;
+  longitude: number;
+  name?: string;
+  address?: string;
+}
+
 export interface SendMediaPayload {
   to: string;
   mediaUrl?: string;

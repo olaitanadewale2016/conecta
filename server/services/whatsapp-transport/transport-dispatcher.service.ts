@@ -17,6 +17,7 @@ import {
 } from "./anti-ban-safety";
 import {
   getBaileysLiveState,
+  sendBaileysLocationMessage,
   sendBaileysMediaMessage,
   sendBaileysMediaStatus,
   sendBaileysPollMessage,
@@ -34,6 +35,7 @@ import {
   wahaSendTextStatus,
 } from "./waha.adapter";
 import {
+  SendLocationPayload,
   SendMediaPayload,
   SendMediaStatusPayload,
   SendPollPayload,
@@ -286,6 +288,44 @@ export function renderTemplateTextForTransport(
   }
 
   return parts.join("\n\n").trim() || template.name || opts?.fallbackName || "Notification";
+}
+
+export async function dispatchLocationMessage(
+  sessionId: string,
+  payload: SendLocationPayload
+): Promise<TransportSendResult> {
+  const settings = await getStatusProviderSettings();
+  const [session] = await db
+    .select()
+    .from(whatsappSessions)
+    .where(eq(whatsappSessions.id, sessionId))
+    .limit(1);
+
+  if (!session) {
+    return { success: false, provider: settings.activeProvider, error: "WhatsApp session not found" };
+  }
+
+  const effective = await resolveEffectiveProvider(session.channelId);
+  if (effective !== "baileys") {
+    return {
+      success: false,
+      provider: effective,
+      unsupported: true,
+      error: "Native location pins are supported on Baileys sessions only.",
+    };
+  }
+
+  const rateCheck = await checkSessionRateLimit(sessionId, "message", settings);
+  if (!rateCheck.allowed) {
+    return {
+      success: false,
+      provider: effective,
+      rateLimited: true,
+      error: rateCheck.reason,
+    };
+  }
+
+  return sendBaileysLocationMessage(sessionId, payload);
 }
 
 export async function dispatchPollMessage(
