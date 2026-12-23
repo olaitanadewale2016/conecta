@@ -16,7 +16,6 @@ import {
   discoverEnrichedLeads,
   enrichSingleLead,
   getDomainFromUrl,
-  getEnrichmentStatus,
   verifyEmailDomain,
 } from "../services/lead-enrichment.service";
 import ExcelJS from "exceljs";
@@ -78,9 +77,34 @@ async function ensureLeadAgentTables() {
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS ai_lead_agents (
+      id SERIAL PRIMARY KEY,
+      user_id VARCHAR NOT NULL,
+      name TEXT NOT NULL,
+      goal_prompt TEXT NOT NULL,
+      target_query TEXT DEFAULT '',
+      target_location TEXT DEFAULT '',
+      target_roles TEXT DEFAULT 'Founder, CEO, Managing Director, Director, HR Manager',
+      message_tone VARCHAR(32) DEFAULT 'consultative',
+      status VARCHAR(24) DEFAULT 'active',
+      auto_find_leads BOOLEAN DEFAULT true,
+      auto_verify_whatsapp BOOLEAN DEFAULT true,
+      auto_send_outreach BOOLEAN DEFAULT false,
+      auto_follow_up BOOLEAN DEFAULT true,
+      follow_up_delay_hours INTEGER DEFAULT 24,
+      max_daily_sends INTEGER DEFAULT 15,
+      last_run_at TIMESTAMP WITH TIME ZONE,
+      next_run_at TIMESTAMP WITH TIME ZONE,
+      last_run_summary TEXT DEFAULT '',
+      stats JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS b2b_leads (
       id SERIAL PRIMARY KEY,
       user_id VARCHAR NOT NULL,
+      agent_id INTEGER,
       company_name TEXT NOT NULL,
       contact_name TEXT DEFAULT '',
       role_title TEXT DEFAULT '',
@@ -109,6 +133,7 @@ async function ensureLeadAgentTables() {
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
 
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS agent_id INTEGER;
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS linkedin_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT '';
@@ -153,6 +178,14 @@ async function getOrCreateProfile(userId: string, fallbackName = "my-business") 
   return inserted.rows[0];
 }
 
+function getEffectiveBookingUrlFromOrigin(origin: string, profile: any): string {
+  if (profile?.external_booking_url?.trim()) {
+    return profile.external_booking_url.trim();
+  }
+  const cleanOrigin = (process.env.APP_URL?.trim() || origin || "https://conecta.app").replace(/\/+$/, "");
+  return `${cleanOrigin}/book/${profile.booking_slug}`;
+}
+
 function getEffectiveBookingUrl(req: Request, profile: any): string {
   if (profile?.external_booking_url?.trim()) {
     return profile.external_booking_url.trim();
@@ -177,7 +210,6 @@ export function registerLeadAgentRoutes(app: Express) {
         success: true,
         entitlement,
         leadQuota,
-        enrichment: getEnrichmentStatus(),
         data: {
           ...profile,
           bookingUrl: getEffectiveBookingUrl(req, profile),
@@ -420,7 +452,7 @@ export function registerLeadAgentRoutes(app: Express) {
         excludePhones.map((p) => p.replace(/\D/g, "").slice(-10)).filter((p) => p.length >= 8)
       );
 
-      const { leads: discovered, mode, sourcesUsed } = await discoverEnrichedLeads({
+      const { leads: discovered } = await discoverEnrichedLeads({
         query,
         location,
         targetRoles,
@@ -445,6 +477,7 @@ export function registerLeadAgentRoutes(app: Express) {
         } catch {}
       }
 
+      const agentId = req.body?.agentId ? parseInt(req.body.agentId, 10) : null;
       const inserted: any[] = [];
       for (const l of discovered) {
         if (!l?.company_name) continue;
@@ -474,14 +507,15 @@ export function registerLeadAgentRoutes(app: Express) {
 
         const r = await pool.query(
           `INSERT INTO b2b_leads (
-             user_id, company_name, contact_name, role_title, industry, location,
+             user_id, agent_id, company_name, contact_name, role_title, industry, location,
              phone, email, email_verified, whatsapp_status, whatsapp_checked_at,
              website, linkedin_url, avatar_url, source_url, score, status, notes, source, enrichment_data
            )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'new',$17,$18,$19::jsonb)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'new',$18,$19,$20::jsonb)
            RETURNING *`,
           [
             ownerId,
+            agentId,
             l.company_name,
             l.contact_name,
             l.role_title,
@@ -498,7 +532,7 @@ export function registerLeadAgentRoutes(app: Express) {
             l.source_url,
             waStatus === "verified" ? "hot" : l.score,
             l.notes,
-            l.source,
+            "conecta_ai",
             JSON.stringify(l.enrichment_data || {}),
           ]
         );
@@ -510,7 +544,7 @@ export function registerLeadAgentRoutes(app: Express) {
       }
       const updatedQuota = await checkUserLeadAgentQuota(ownerId, user.role);
 
-      return res.json({ success: true, mode, sourcesUsed, leadQuota: updatedQuota, data: inserted });
+      return res.json({ success: true, leadQuota: updatedQuota, data: inserted });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Lead discovery failed" });
     }
@@ -1323,7 +1357,7 @@ Notes: ${lead.notes || ""}`,
       const inserted = await pool.query(
         `INSERT INTO call_bookings (owner_user_id, lead_id, visitor_name, company_name, phone, email, scheduled_date, scheduled_time, notes, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'scheduled')
-         RETURNING id, visitor_name, company_name, scheduled_date, scheduled_time, status`,
+         RETURNING id, visitor_name, company_name, phone, scheduled_date, scheduled_time, status`,
         [
           profile.user_id,
           leadId,
@@ -1337,7 +1371,26 @@ Notes: ${lead.notes || ""}`,
         ]
       );
 
-      // Avoid unused crypto import warning if not used
+      // Automatically confirm the booking via WhatsApp in the background
+      if (cleanPhone.length >= 10) {
+        void (async () => {
+          try {
+            const channel =
+              (await storage.getActiveChannelByUserId(profile.user_id)) ||
+              (await storage.getChannelsByUserId(profile.user_id))[0];
+            if (!channel) return;
+            const wa = new WhatsAppApiService(channel);
+            const confirmMsg = `Hi ${String(visitorName).trim()}, your ${profile.meeting_duration_min || 30}-min call with ${profile.business_name || "our team"} is confirmed for ${scheduledDate} at ${scheduledTime} (${profile.meeting_location || "WhatsApp Call"}). Looking forward to speaking with you!`;
+            await wa.sendDirectMessage({
+              messaging_product: "whatsapp",
+              to: cleanPhone,
+              type: "text",
+              text: { body: confirmMsg },
+            });
+          } catch {}
+        })();
+      }
+
       void crypto;
 
       return res.status(201).json({ success: true, data: inserted.rows[0] });
@@ -1345,4 +1398,598 @@ Notes: ${lead.notes || ""}`,
       return res.status(500).json({ success: false, error: err?.message || "Failed to confirm booking" });
     }
   });
+
+  // ─── Send / Resend WhatsApp Booking Confirmation ─────────────────────────
+  app.post("/api/lead-agent/bookings/:id/confirm-whatsapp", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const id = parseInt(req.params.id, 10);
+      const bRes = await pool.query(
+        `SELECT * FROM call_bookings WHERE id = $1 AND owner_user_id = $2 LIMIT 1`,
+        [id, ownerId]
+      );
+      const booking = bRes.rows[0];
+      if (!booking) return res.status(404).json({ success: false, error: "Booking not found" });
+      const cleanPhone = String(booking.phone || "").replace(/\D/g, "");
+      if (cleanPhone.length < 10) {
+        return res.status(400).json({ success: false, error: "No valid phone number on this booking." });
+      }
+      const channel =
+        (await storage.getActiveChannelByUserId(ownerId)) ||
+        (await storage.getChannelsByUserId(ownerId))[0];
+      if (!channel) {
+        return res.status(400).json({ success: false, error: "No WhatsApp channel connected yet." });
+      }
+      const profile = await getOrCreateProfile(ownerId, user.firstName || "team");
+      const msg =
+        String(req.body?.message || "").trim() ||
+        `Hi ${booking.visitor_name}, confirming your upcoming ${profile.meeting_duration_min || 30}-min call with ${profile.business_name || "our team"} on ${booking.scheduled_date} at ${booking.scheduled_time} (${profile.meeting_location || "WhatsApp Call"}). Reply here if you need to reschedule.`;
+
+      const wa = new WhatsAppApiService(channel);
+      await wa.sendDirectMessage({
+        messaging_product: "whatsapp",
+        to: cleanPhone,
+        type: "text",
+        text: { body: msg },
+      });
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Failed to send confirmation" });
+    }
+  });
+
+  // ─── Multi-Agent AI Lead Workflows CRUD & Autonomous Runner ─────────────
+  app.get("/api/lead-agent/agents", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const agents = (
+        await pool.query(
+          `SELECT a.*,
+            COALESCE(c.total_leads, 0)::int AS total_leads,
+            COALESCE(c.verified_wa, 0)::int AS verified_wa,
+            COALESCE(c.messaged, 0)::int AS messaged,
+            COALESCE(c.followed_up, 0)::int AS followed_up,
+            COALESCE(c.booked, 0)::int AS booked
+           FROM ai_lead_agents a
+           LEFT JOIN (
+             SELECT agent_id,
+               COUNT(*) AS total_leads,
+               COUNT(*) FILTER (WHERE whatsapp_status = 'verified') AS verified_wa,
+               COUNT(*) FILTER (WHERE status IN ('contacted','follow_up_sent','replied','booked')) AS messaged,
+               COUNT(*) FILTER (WHERE follow_up_count > 0 OR status = 'follow_up_sent') AS followed_up,
+               COUNT(*) FILTER (WHERE status = 'booked') AS booked
+             FROM b2b_leads
+             WHERE user_id = $1 AND agent_id IS NOT NULL
+             GROUP BY agent_id
+           ) c ON c.agent_id = a.id
+           WHERE a.user_id = $1
+           ORDER BY a.created_at DESC`,
+          [ownerId]
+        )
+      ).rows;
+      return res.json({ success: true, data: agents });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message });
+    }
+  });
+
+  app.post("/api/lead-agent/agents", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const entitlement = await isPaidUser(user);
+      if (!entitlement.allowed) {
+        return res.status(403).json({
+          success: false,
+          upgradeRequired: true,
+          error: "Upgrade to Professional or Enterprise to create AI Lead Agents.",
+        });
+      }
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const goalPrompt = String(req.body?.goalPrompt || "").trim();
+      if (!goalPrompt) {
+        return res.status(400).json({ success: false, error: "Describe what you want this agent to achieve." });
+      }
+
+      const profile = await getOrCreateProfile(ownerId, user.firstName || "business");
+
+      // Parse natural language goalPrompt into structured agent workflow parameters
+      let parsedPlan: any = {};
+      try {
+        const aiConfig = await getActiveAISettingsForChannel(null);
+        if (aiConfig?.apiKey) {
+          const raw = await generateAICompletion(
+            aiConfig,
+            [
+              {
+                role: "system",
+                content: `Convert the business goal instruction into a structured B2B WhatsApp lead agent config. Return ONLY valid JSON:
+{
+  "name": "Short 2-4 word agent name",
+  "target_query": "Concise industry/business search term",
+  "target_location": "Target city/country",
+  "target_roles": "Decision maker roles comma-separated (e.g. Founder, CEO, Director, HR Manager)",
+  "message_tone": "consultative",
+  "follow_up_delay_hours": 24
+}`,
+              },
+              {
+                role: "user",
+                content: `Business: ${profile.business_name || "Our Business"}\nBusiness Offer: ${profile.instructions || ""}\nUser Agent Prompt: ${goalPrompt}`,
+              },
+            ],
+            { jsonMode: true, timeoutMs: 25_000 }
+          );
+          const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+          parsedPlan = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
+        }
+      } catch {}
+
+      const name = String(req.body?.name || parsedPlan.name || goalPrompt.slice(0, 38)).trim();
+      const targetQuery = String(req.body?.targetQuery || parsedPlan.target_query || goalPrompt.slice(0, 80)).trim();
+      const targetLocation = String(req.body?.targetLocation || parsedPlan.target_location || "Lagos, Nigeria").trim();
+      const targetRoles = String(
+        req.body?.targetRoles || parsedPlan.target_roles || "Founder, CEO, Managing Director, Director, HR Manager"
+      ).trim();
+      const messageTone = String(req.body?.messageTone || parsedPlan.message_tone || "consultative").trim();
+      const delayHours = Math.max(4, Math.min(168, Number(req.body?.followUpDelayHours ?? parsedPlan.follow_up_delay_hours ?? 24)));
+      const autoFind = req.body?.autoFindLeads !== undefined ? Boolean(req.body.autoFindLeads) : true;
+      const autoVerify = req.body?.autoVerifyWhatsapp !== undefined ? Boolean(req.body.autoVerifyWhatsapp) : true;
+      const autoSend = req.body?.autoSendOutreach !== undefined ? Boolean(req.body.autoSendOutreach) : false;
+      const autoFollowUp = req.body?.autoFollowUp !== undefined ? Boolean(req.body.autoFollowUp) : true;
+      const maxDailySends = Math.max(1, Math.min(50, Number(req.body?.maxDailySends ?? 15)));
+
+      const inserted = await pool.query(
+        `INSERT INTO ai_lead_agents (
+           user_id, name, goal_prompt, target_query, target_location, target_roles,
+           message_tone, status, auto_find_leads, auto_verify_whatsapp, auto_send_outreach,
+           auto_follow_up, follow_up_delay_hours, max_daily_sends, next_run_at
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11,$12,$13, NOW() + interval '6 hours')
+         RETURNING *`,
+        [
+          ownerId,
+          name,
+          goalPrompt,
+          targetQuery,
+          targetLocation,
+          targetRoles,
+          messageTone,
+          autoFind,
+          autoVerify,
+          autoSend,
+          autoFollowUp,
+          delayHours,
+          maxDailySends,
+        ]
+      );
+      const agent = inserted.rows[0];
+
+      let cycleSummary: any = null;
+      if (req.body?.runNow !== false) {
+        try {
+          const origin = `${req.protocol}://${req.get("host")}`;
+          cycleSummary = await executeAgentCycle(agent, user.role, origin);
+        } catch (err: any) {
+          cycleSummary = { error: err?.message };
+        }
+      }
+
+      const freshAgent = (
+        await pool.query(`SELECT * FROM ai_lead_agents WHERE id = $1`, [agent.id])
+      ).rows[0];
+      const updatedQuota = await checkUserLeadAgentQuota(ownerId, user.role);
+
+      return res.status(201).json({
+        success: true,
+        data: freshAgent,
+        cycleSummary,
+        leadQuota: updatedQuota,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Failed to create agent" });
+    }
+  });
+
+  app.put("/api/lead-agent/agents/:id", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const id = parseInt(req.params.id, 10);
+      const curRes = await pool.query(`SELECT * FROM ai_lead_agents WHERE id = $1 AND user_id = $2`, [id, ownerId]);
+      const cur = curRes.rows[0];
+      if (!cur) return res.status(404).json({ success: false, error: "Agent not found" });
+      const b = req.body || {};
+
+      const updated = await pool.query(
+        `UPDATE ai_lead_agents
+         SET name = $1,
+             goal_prompt = $2,
+             target_query = $3,
+             target_location = $4,
+             target_roles = $5,
+             status = $6,
+             auto_find_leads = $7,
+             auto_verify_whatsapp = $8,
+             auto_send_outreach = $9,
+             auto_follow_up = $10,
+             follow_up_delay_hours = $11,
+             max_daily_sends = $12,
+             updated_at = NOW()
+         WHERE id = $13 AND user_id = $14
+         RETURNING *`,
+        [
+          b.name ?? cur.name,
+          b.goal_prompt ?? b.goalPrompt ?? cur.goal_prompt,
+          b.target_query ?? b.targetQuery ?? cur.target_query,
+          b.target_location ?? b.targetLocation ?? cur.target_location,
+          b.target_roles ?? b.targetRoles ?? cur.target_roles,
+          b.status === "paused" || b.status === "active" ? b.status : cur.status,
+          b.auto_find_leads !== undefined ? Boolean(b.auto_find_leads) : cur.auto_find_leads,
+          b.auto_verify_whatsapp !== undefined ? Boolean(b.auto_verify_whatsapp) : cur.auto_verify_whatsapp,
+          b.auto_send_outreach !== undefined ? Boolean(b.auto_send_outreach) : cur.auto_send_outreach,
+          b.auto_follow_up !== undefined ? Boolean(b.auto_follow_up) : cur.auto_follow_up,
+          Math.max(4, Math.min(168, Number(b.follow_up_delay_hours ?? cur.follow_up_delay_hours ?? 24))),
+          Math.max(1, Math.min(50, Number(b.max_daily_sends ?? cur.max_daily_sends ?? 15))),
+          id,
+          ownerId,
+        ]
+      );
+      return res.json({ success: true, data: updated.rows[0] });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message });
+    }
+  });
+
+  app.delete("/api/lead-agent/agents/:id", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const id = parseInt(req.params.id, 10);
+      await pool.query(`UPDATE b2b_leads SET agent_id = NULL WHERE agent_id = $1 AND user_id = $2`, [id, ownerId]);
+      await pool.query(`DELETE FROM ai_lead_agents WHERE id = $1 AND user_id = $2`, [id, ownerId]);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message });
+    }
+  });
+
+  app.post("/api/lead-agent/agents/:id/run", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getSessionUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const entitlement = await isPaidUser(user);
+      if (!entitlement.allowed) {
+        return res.status(403).json({ success: false, upgradeRequired: true, error: "Paid plan required." });
+      }
+      await ensureLeadAgentTables();
+      const ownerId = getOwnerId(user);
+      const id = parseInt(req.params.id, 10);
+      const agentRes = await pool.query(`SELECT * FROM ai_lead_agents WHERE id = $1 AND user_id = $2`, [id, ownerId]);
+      const agent = agentRes.rows[0];
+      if (!agent) return res.status(404).json({ success: false, error: "Agent not found" });
+
+      const origin = `${req.protocol}://${req.get("host")}`;
+      const summary = await executeAgentCycle(agent, user.role, origin);
+      const freshAgent = (await pool.query(`SELECT * FROM ai_lead_agents WHERE id = $1`, [id])).rows[0];
+      const updatedQuota = await checkUserLeadAgentQuota(ownerId, user.role);
+
+      return res.json({ success: true, data: freshAgent, summary, leadQuota: updatedQuota });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Agent execution failed" });
+    }
+  });
+}
+
+// ─── Autonomous Multi-Step Agent Workflow Executor ──────────────────────────
+async function executeAgentCycle(
+  agent: any,
+  userRole?: string | null,
+  origin?: string
+): Promise<{
+  discovered: number;
+  verifiedOnWhatsApp: number;
+  messagesPrepared: number;
+  messagesSent: number;
+  followUpsSent: number;
+  summaryText: string;
+}> {
+  await ensureLeadAgentTables();
+  const ownerId = String(agent.user_id);
+  const profile = await getOrCreateProfile(ownerId, "business");
+  const bookingUrl = getEffectiveBookingUrlFromOrigin(origin || "", profile);
+  const channel =
+    (await storage.getActiveChannelByUserId(ownerId)) ||
+    (await storage.getChannelsByUserId(ownerId))[0];
+
+  let discoveredCount = 0;
+  let verifiedOnWa = 0;
+  let messagesPrepared = 0;
+  let messagesSent = 0;
+  let followUpsSent = 0;
+
+  // 1. Scale / Discover fresh non-duplicate leads if enabled & within plan quota
+  if (agent.auto_find_leads) {
+    const quota = await checkUserLeadAgentQuota(ownerId, userRole);
+    if (quota.allowed) {
+      const existingRows = (
+        await pool.query(`SELECT company_name, website, phone FROM b2b_leads WHERE user_id = $1`, [ownerId])
+      ).rows;
+      const excludeCompanies = existingRows.map((r) => String(r.company_name || "")).filter(Boolean);
+      const excludeDomains = existingRows.map((r) => getDomainFromUrl(String(r.website || ""))).filter(Boolean);
+      const excludePhones = existingRows.map((r) => String(r.phone || "")).filter(Boolean);
+
+      try {
+        const { leads: discovered } = await discoverEnrichedLeads({
+          query: agent.target_query || agent.goal_prompt,
+          location: agent.target_location || "Lagos, Nigeria",
+          targetRoles: agent.target_roles || "Founder, CEO, Director, HR Manager",
+          icpSummary: profile.icp_summary || {},
+          excludeCompanies,
+          excludeDomains,
+          excludePhones,
+        });
+
+        const phonesToCheck = discovered
+          .flatMap((l) => [l.phone, ...(Array.isArray(l.enrichment_data?.allPhonesFound) ? l.enrichment_data.allPhonesFound : [])])
+          .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10));
+        let waMap: Record<string, { exists: boolean; normalizedPhone: string }> = {};
+        if (channel && agent.auto_verify_whatsapp && phonesToCheck.length > 0) {
+          const v = await verifyWhatsAppNumbersForChannel(channel, phonesToCheck);
+          if (v.connected) waMap = v.results;
+        }
+
+        for (const l of discovered) {
+          if (!l?.company_name) continue;
+          const allPhones: string[] = Array.from(
+            new Set([l.phone, ...(l.enrichment_data?.allPhonesFound || [])].filter(Boolean))
+          );
+          const bestPhone = allPhones.find((p) => waMap[p]?.exists === true) || l.phone;
+          let waStatus = "unverified";
+          if (bestPhone && waMap[bestPhone] !== undefined) {
+            waStatus = waMap[bestPhone].exists ? "verified" : "not_on_whatsapp";
+            if (waStatus === "verified") verifiedOnWa++;
+          }
+
+          await pool.query(
+            `INSERT INTO b2b_leads (
+               user_id, agent_id, company_name, contact_name, role_title, industry, location,
+               phone, email, email_verified, whatsapp_status, whatsapp_checked_at,
+               website, linkedin_url, avatar_url, source_url, score, status, notes, source, enrichment_data
+             )
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'new',$18,'conecta_ai',$19::jsonb)`,
+            [
+              ownerId,
+              agent.id,
+              l.company_name,
+              l.contact_name,
+              l.role_title,
+              l.industry,
+              l.location || agent.target_location,
+              bestPhone,
+              l.email,
+              Boolean(l.email_verified),
+              waStatus,
+              waStatus !== "unverified" ? new Date() : null,
+              l.website,
+              l.linkedin_url,
+              l.avatar_url,
+              l.source_url,
+              waStatus === "verified" ? "hot" : l.score,
+              l.notes,
+              JSON.stringify(l.enrichment_data || {}),
+            ]
+          );
+          discoveredCount++;
+        }
+
+        if (discovered.length > 0) {
+          await recordLeadAgentRequest(ownerId, agent.target_query || agent.goal_prompt, agent.target_location || "", discoveredCount);
+        }
+      } catch (err: any) {
+        console.warn("[LeadAgentCycle] Discovery warning:", err?.message);
+      }
+    }
+  }
+
+  // 2. Prepare personalized messages + follow-ups for this agent's leads missing copy
+  const aiConfig = await getActiveAISettingsForChannel(null);
+  if (aiConfig?.apiKey) {
+    const needCopy = (
+      await pool.query(
+        `SELECT * FROM b2b_leads
+         WHERE user_id = $1 AND agent_id = $2
+           AND COALESCE(personalized_message, '') = ''
+           AND whatsapp_status != 'not_on_whatsapp'
+         ORDER BY created_at DESC LIMIT 6`,
+        [ownerId, agent.id]
+      )
+    ).rows;
+
+    for (const lead of needCopy) {
+      try {
+        const raw = await generateAICompletion(
+          aiConfig,
+          [
+            {
+              role: "system",
+              content: `Write concise B2B WhatsApp outreach messages with tone "${agent.message_tone || "consultative"}". Return ONLY JSON:
+{
+  "personalized_message": "First WhatsApp opener under 65 words mentioning the prospect's company/role, aligned with the agent goal, inviting a quick call with the booking link.",
+  "follow_up_message": "Polite follow-up under 45 words nudging to pick a call slot on the booking link."
+}`,
+            },
+            {
+              role: "user",
+              content: `My Business: ${profile.business_name || "Our company"}
+Agent Goal: ${agent.goal_prompt}
+Booking Link (MUST include): ${bookingUrl}
+Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executive"}) at ${lead.company_name} (${lead.industry || ""})`,
+            },
+          ],
+          { jsonMode: true, timeoutMs: 25_000 }
+        );
+        const cleaned = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned);
+        await pool.query(
+          `UPDATE b2b_leads SET personalized_message = $1, follow_up_message = $2, updated_at = NOW() WHERE id = $3`,
+          [String(parsed.personalized_message || "").trim(), String(parsed.follow_up_message || "").trim(), lead.id]
+        );
+        messagesPrepared++;
+      } catch {}
+    }
+  }
+
+  // 3. Auto-send initial outreach strictly to WhatsApp-verified numbers within daily pacing cap
+  if (channel) {
+    const wa = new WhatsAppApiService(channel);
+    const delayHours = Number(agent.follow_up_delay_hours || 24);
+    const maxSends = Math.max(1, Math.min(25, Number(agent.max_daily_sends || 15)));
+
+    const sentTodayRes = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM b2b_leads
+       WHERE user_id = $1 AND agent_id = $2 AND last_contacted_at >= CURRENT_DATE`,
+      [ownerId, agent.id]
+    );
+    let remainingDaily = Math.max(0, maxSends - Number(sentTodayRes.rows[0]?.cnt || 0));
+
+    if (agent.auto_send_outreach && remainingDaily > 0) {
+      const readyToSend = (
+        await pool.query(
+          `SELECT * FROM b2b_leads
+           WHERE user_id = $1 AND agent_id = $2
+             AND status = 'new'
+             AND whatsapp_status = 'verified'
+             AND COALESCE(phone, '') <> ''
+             AND COALESCE(personalized_message, '') <> ''
+           ORDER BY created_at ASC LIMIT $3`,
+          [ownerId, agent.id, Math.min(5, remainingDaily)]
+        )
+      ).rows;
+
+      for (const lead of readyToSend) {
+        const cleanPhone = String(lead.phone || "").replace(/\D/g, "");
+        if (cleanPhone.length < 10) continue;
+        try {
+          await wa.sendDirectMessage({
+            messaging_product: "whatsapp",
+            to: cleanPhone,
+            type: "text",
+            text: { body: lead.personalized_message },
+          });
+          await pool.query(
+            `UPDATE b2b_leads
+             SET status = 'contacted',
+                 last_contacted_at = NOW(),
+                 next_follow_up_at = NOW() + ($1 || ' hours')::interval,
+                 updated_at = NOW()
+             WHERE id = $2`,
+            [String(delayHours), lead.id]
+          );
+          messagesSent++;
+          remainingDaily--;
+          await new Promise((r) => setTimeout(r, 1500));
+        } catch {}
+      }
+    }
+
+    // 4. Auto follow-up on contacted leads whose follow-up timer is due
+    if (agent.auto_follow_up && remainingDaily > 0) {
+      const dueFollowUps = (
+        await pool.query(
+          `SELECT * FROM b2b_leads
+           WHERE user_id = $1 AND agent_id = $2
+             AND status = 'contacted'
+             AND whatsapp_status = 'verified'
+             AND follow_up_count < 2
+             AND next_follow_up_at IS NOT NULL
+             AND next_follow_up_at <= NOW()
+             AND COALESCE(follow_up_message, '') <> ''
+           ORDER BY next_follow_up_at ASC LIMIT $3`,
+          [ownerId, agent.id, Math.min(5, remainingDaily)]
+        )
+      ).rows;
+
+      for (const lead of dueFollowUps) {
+        const cleanPhone = String(lead.phone || "").replace(/\D/g, "");
+        if (cleanPhone.length < 10) continue;
+        try {
+          await wa.sendDirectMessage({
+            messaging_product: "whatsapp",
+            to: cleanPhone,
+            type: "text",
+            text: { body: lead.follow_up_message },
+          });
+          await pool.query(
+            `UPDATE b2b_leads
+             SET status = 'follow_up_sent',
+                 follow_up_count = follow_up_count + 1,
+                 last_contacted_at = NOW(),
+                 next_follow_up_at = NOW() + ($1 || ' hours')::interval,
+                 updated_at = NOW()
+             WHERE id = $2`,
+            [String(delayHours * 2), lead.id]
+          );
+          followUpsSent++;
+          await new Promise((r) => setTimeout(r, 1500));
+        } catch {}
+      }
+    }
+  }
+
+  const summaryText = `Discovered ${discoveredCount} leads (${verifiedOnWa} on WhatsApp) • ${messagesPrepared} drafts • ${messagesSent} sent • ${followUpsSent} follow-ups`;
+  await pool.query(
+    `UPDATE ai_lead_agents
+     SET last_run_at = NOW(),
+         next_run_at = NOW() + interval '6 hours',
+         last_run_summary = $1,
+         updated_at = NOW()
+     WHERE id = $2`,
+    [summaryText, agent.id]
+  );
+
+  return {
+    discovered: discoveredCount,
+    verifiedOnWhatsApp: verifiedOnWa,
+    messagesPrepared,
+    messagesSent,
+    followUpsSent,
+    summaryText,
+  };
+}
+
+let leadAgentCronTimer: NodeJS.Timeout | null = null;
+export function startLeadAgentCron() {
+  if (leadAgentCronTimer) return;
+  leadAgentCronTimer = setInterval(async () => {
+    try {
+      await ensureLeadAgentTables();
+      const dueAgents = (
+        await pool.query(
+          `SELECT * FROM ai_lead_agents
+           WHERE status = 'active' AND (next_run_at IS NULL OR next_run_at <= NOW())
+           ORDER BY last_run_at ASC NULLS FIRST LIMIT 3`
+        )
+      ).rows;
+
+      for (const agent of dueAgents) {
+        try {
+          await executeAgentCycle(agent, "admin");
+        } catch (err: any) {
+          console.warn("[LeadAgentCron] Agent cycle warning:", err?.message);
+        }
+      }
+    } catch {}
+  }, 10 * 60_000);
 }

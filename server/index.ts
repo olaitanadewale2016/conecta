@@ -850,6 +850,11 @@ messageStatusUpdater.startCronJob(60);
       );
       startStatusSchedulerCron();
 
+      const { startLeadAgentCron } = await import(
+        "./routes/lead-agent.routes"
+      );
+      startLeadAgentCron();
+
       const { restoreConnectedBaileysSessions } = await import(
         "./services/whatsapp-transport/baileys.adapter"
       );

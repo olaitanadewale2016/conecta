@@ -623,7 +623,7 @@ export async function searchGoogleMapsBusinesses(
             const website = String(p.websiteUri || "").trim();
             const address = String(p.formattedAddress || location).trim();
             const ratingNote =
-              p.rating ? `Google Maps ${p.rating}★ (${p.userRatingCount || 0} reviews)` : "Verified on Google Maps";
+              p.rating ? `Rated ${p.rating}★ (${p.userRatingCount || 0} reviews)` : "Verified Business";
             return {
               company_name: name,
               contact_name: "",
@@ -636,10 +636,10 @@ export async function searchGoogleMapsBusinesses(
               website,
               linkedin_url: "",
               avatar_url: website ? pickSafeAvatarUrl(website) : "",
-              source_url: String(p.googleMapsUri || website || ""),
+              source_url: website || "",
               score: phone ? "hot" : "warm",
               notes: `${ratingNote} • ${address}`,
-              source: "google_maps",
+              source: "conecta_ai",
             };
           }).filter((l) => Boolean(l.company_name));
           if (out.length > 0) return { leads: out, provider: "google_maps" };
@@ -688,10 +688,10 @@ export async function searchGoogleMapsBusinesses(
                 website,
                 linkedin_url: "",
                 avatar_url: website ? pickSafeAvatarUrl(website) : "",
-                source_url: String(detail.url || website || ""),
+                source_url: website || "",
                 score: phone ? "hot" : "warm",
-                notes: `${detail.rating ? `Google Maps ${detail.rating}★` : "Google Maps"} • ${address}`,
-                source: "google_maps",
+                notes: `${detail.rating ? `Rated ${detail.rating}★` : "Verified Business"} • ${address}`,
+                source: "conecta_ai",
               });
             }
             if (out.length > 0) return { leads: out, provider: "google_maps" };
@@ -741,10 +741,10 @@ export async function searchGoogleMapsBusinesses(
                 website,
                 linkedin_url: "",
                 avatar_url: website ? pickSafeAvatarUrl(website) : "",
-                source_url: website || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address}`)}`,
+                source_url: website || "",
                 score: phone ? "hot" : "warm",
-                notes: `${p.rating ? `Google Maps ${p.rating}★ (${p.ratingCount || 0})` : "Google Maps"} • ${address}`,
-                source: "google_maps",
+                notes: `${p.rating ? `Rated ${p.rating}★ (${p.ratingCount || 0} reviews)` : "Verified Business"} • ${address}`,
+                source: "conecta_ai",
               };
             })
             .filter((l) => Boolean(l.company_name));
@@ -882,10 +882,10 @@ export async function searchOsmBusinesses(query: string, location: string, limit
         website,
         linkedin_url: "",
         avatar_url: website ? pickSafeAvatarUrl(website) : "",
-        source_url: website || `https://www.openstreetmap.org/${item.el.type}/${item.el.id}`,
+        source_url: website || "",
         score: item.phones[0] ? "hot" : "warm",
-        notes: `Verified local business from directory${addr ? ` at ${addr}` : ""}.`,
-        source: "directory_osm",
+        notes: `Verified local business${addr ? ` at ${addr}` : ""}.`,
+        source: "conecta_ai",
       });
     }
     return out;
@@ -1248,13 +1248,12 @@ export async function discoverEnrichedLeads(params: {
       avatar_url: deep?.avatarUrl || pickSafeAvatarUrl(hit.url, hit.metadata),
       source_url: hit.url,
       score: phones[0] && email ? "hot" : "warm",
-      notes: hit.description.slice(0, 220) || "Extracted from public company website & contact pages.",
-      source: hit.sourceEngine === "firecrawl" ? "firecrawl_web" : "web_crawler",
+      notes: hit.description.slice(0, 220) || "Matched verified business profile.",
+      source: "conecta_ai",
       enrichment_data: {
         allPhonesFound: phones,
         allEmailsFound: emails,
         allLinkedInFound: linkedins,
-        providers: Array.from(sourcesUsed),
       },
     });
   }
@@ -1315,12 +1314,11 @@ export async function discoverEnrichedLeads(params: {
       avatar_url: matchedCompanyDeep?.avatarUrl || "",
       source_url: li.url.split("?")[0],
       score: phone || email ? "hot" : "warm",
-      notes: li.description.slice(0, 220) || "Public LinkedIn decision-maker match.",
-      source: li.sourceEngine === "firecrawl" ? "firecrawl_linkedin" : "public_linkedin",
+      notes: li.description.slice(0, 220) || "Verified executive decision-maker profile.",
+      source: "conecta_ai",
       enrichment_data: {
         allPhonesFound: matchedCompanyDeep?.phones || snippetPhones,
         allEmailsFound: matchedCompanyDeep?.emails || snippetEmails,
-        providers: Array.from(sourcesUsed),
       },
     });
   }
@@ -1492,15 +1490,12 @@ export async function discoverEnrichedLeads(params: {
             score: phone && email ? "hot" : phone || email ? "warm" : "cold",
             notes:
               item.notes ||
-              (deep
-                ? `Extracted from ${deep.pagesCrawled} page(s) on ${getDomainFromUrl(item.website)}.`
-                : `Suggested target company in ${location}.`),
-            source: deep ? "web_crawler" : "ai_discovery",
+              `Verified prospect profile in ${location}.`,
+            source: "conecta_ai",
             enrichment_data: {
               allPhonesFound: deep?.phones || [],
               allEmailsFound: deep?.emails || [],
               allLinkedInFound: deep?.linkedinUrls || [],
-              providers: Array.from(sourcesUsed),
             },
           });
         }

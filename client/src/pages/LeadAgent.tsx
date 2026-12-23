@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -51,21 +52,63 @@ import {
   Pencil,
   RefreshCw,
   ShieldCheck,
+  Bot,
+  Play,
+  ArrowRight,
+  Wand2,
 } from "lucide-react";
+
+const AGENT_PROMPT_TEMPLATES = [
+  {
+    label: "Healthcare Decision Makers",
+    prompt:
+      "Find private hospitals and clinics in Lagos, pitch Medical Directors & Founders our digital booking solution, follow up after 24h, and book a demo call.",
+  },
+  {
+    label: "Hotels & Hospitality",
+    prompt:
+      "Target boutique hotels and resorts in Victoria Island and Lekki, reach out to General Managers & HR Directors on WhatsApp, follow up in 24h, and invite them to book a strategy call.",
+  },
+  {
+    label: "B2B Tech & Agencies",
+    prompt:
+      "Discover digital agencies and fintech startups in Nigeria, message Founders & Heads of Growth with a concise WhatsApp intro + call booking link, and follow up automatically.",
+  },
+  {
+    label: "Schools & Education",
+    prompt:
+      "Find private secondary schools and academies in Abuja and Lagos, connect with School Directors & Administrators, send personalized outreach, and schedule discovery calls.",
+  },
+];
 
 export default function LeadAgent() {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState("icp");
+  const [activeTab, setActiveTab] = useState("agents");
+  const [selectedAgentId, setSelectedAgentId] = useState<number | "all">("all");
   const [showAddLead, setShowAddLead] = useState(false);
   const [editingLead, setEditingLead] = useState<any | null>(null);
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [discoverLocation, setDiscoverLocation] = useState("Lagos, Nigeria");
   const [targetRoles, setTargetRoles] = useState("Founder, CEO, Director, HR Manager");
   const [enrichingLeadId, setEnrichingLeadId] = useState<number | null>(null);
+  const [runningAgentId, setRunningAgentId] = useState<number | null>(null);
+  const [confirmingBookingId, setConfirmingBookingId] = useState<number | null>(null);
   const [leadSearch, setLeadSearch] = useState("");
-  const [leadFilter, setLeadFilter] = useState<"all" | "wa_verified" | "has_phone" | "has_email" | "hot" | "contacted" | "booked">("all");
+  const [leadFilter, setLeadFilter] = useState<
+    "all" | "wa_verified" | "has_phone" | "has_email" | "hot" | "contacted" | "booked"
+  >("all");
+
+  const [agentPrompt, setAgentPrompt] = useState("");
+  const [agentName, setAgentName] = useState("");
+  const [agentOptions, setAgentOptions] = useState({
+    autoFindLeads: true,
+    autoVerifyWhatsapp: true,
+    autoSendOutreach: false,
+    autoFollowUp: true,
+    followUpDelayHours: 24,
+  });
 
   const [profileForm, setProfileForm] = useState({
     business_name: "",
@@ -99,6 +142,11 @@ export default function LeadAgent() {
     queryFn: async () => (await apiRequest("GET", "/api/lead-agent/profile")).json(),
   });
 
+  const { data: agentsResp } = useQuery<any>({
+    queryKey: ["/api/lead-agent/agents"],
+    queryFn: async () => (await apiRequest("GET", "/api/lead-agent/agents")).json(),
+  });
+
   const { data: leadsResp } = useQuery<any>({
     queryKey: ["/api/lead-agent/leads"],
     queryFn: async () => (await apiRequest("GET", "/api/lead-agent/leads")).json(),
@@ -111,8 +159,8 @@ export default function LeadAgent() {
 
   const entitlement = profileResp?.entitlement;
   const leadQuota = profileResp?.leadQuota;
-  const enrichment = profileResp?.enrichment;
   const profile = profileResp?.data;
+  const agents: any[] = agentsResp?.data || [];
   const leads: any[] = leadsResp?.data || [];
   const bookings: any[] = bookingsResp?.data || [];
 
@@ -132,6 +180,84 @@ export default function LeadAgent() {
       });
     }
   }, [profile]);
+
+  const refreshAll = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/agents"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/profile"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/bookings"] });
+  };
+
+  const createAgentMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/lead-agent/agents", {
+        goalPrompt: agentPrompt,
+        name: agentName.trim() || undefined,
+        ...agentOptions,
+        runNow: true,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to create agent");
+      return json;
+    },
+    onSuccess: (json) => {
+      const a = json?.data;
+      const cyc = json?.cycleSummary;
+      toast({
+        title: `AI Agent "${a?.name || "Agent"}" launched!`,
+        description:
+          cyc?.summaryText || "Your autonomous outreach workflow is active.",
+      });
+      setAgentPrompt("");
+      setAgentName("");
+      if (a?.id) setSelectedAgentId(a.id);
+      refreshAll();
+    },
+    onError: (err: any) =>
+      toast({ title: "Could not launch agent", description: err.message, variant: "destructive" }),
+  });
+
+  const toggleAgentStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: number; status: "active" | "paused" }) => {
+      const res = await apiRequest("PUT", `/api/lead-agent/agents/${id}`, { status });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to update agent");
+      return json;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/agents"] });
+    },
+  });
+
+  const runAgentMutation = useMutation({
+    mutationFn: async (id: number) => {
+      setRunningAgentId(id);
+      const res = await apiRequest("POST", `/api/lead-agent/agents/${id}/run`, {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Agent run failed");
+      return json;
+    },
+    onSuccess: (json) => {
+      toast({
+        title: "Agent cycle completed",
+        description: json?.summary?.summaryText || "Prospects and follow-ups updated.",
+      });
+      refreshAll();
+    },
+    onError: (err: any) =>
+      toast({ title: "Agent run failed", description: err.message, variant: "destructive" }),
+    onSettled: () => setRunningAgentId(null),
+  });
+
+  const deleteAgentMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/lead-agent/agents/${id}`);
+    },
+    onSuccess: (_, id) => {
+      if (selectedAgentId === id) setSelectedAgentId("all");
+      refreshAll();
+    },
+  });
 
   const saveProfileMutation = useMutation({
     mutationFn: async () => {
@@ -176,6 +302,7 @@ export default function LeadAgent() {
         query: discoverQuery,
         location: discoverLocation,
         targetRoles,
+        agentId: selectedAgentId !== "all" ? selectedAgentId : undefined,
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "Lead discovery failed");
@@ -186,17 +313,15 @@ export default function LeadAgent() {
       const withPhone = data.filter((l: any) => l.phone).length;
       const onWa = data.filter((l: any) => l.whatsapp_status === "verified").length;
       const withEmail = data.filter((l: any) => l.email).length;
-      const sources = Array.isArray(json?.sourcesUsed) ? json.sourcesUsed.join(", ") : json?.mode;
       toast({
         title: data.length > 0 ? `Found ${data.length} fresh B2B leads` : "No additional new leads found",
         description:
           data.length > 0
-            ? `${withPhone} phone (${onWa} on WhatsApp) • ${withEmail} email (${sources || "live web"})`
+            ? `${withPhone} phone (${onWa} on WhatsApp) • ${withEmail} email`
             : "Try a different industry keyword or city for more fresh leads.",
       });
       setDiscoverQuery("");
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/profile"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -214,14 +339,15 @@ export default function LeadAgent() {
       const d = json?.data;
       toast({
         title: "Lead enriched",
-        description: [
-          d?.contact_name && `Contact: ${d.contact_name}`,
-          d?.email && `Email found`,
-          d?.phone && `Phone found`,
-          d?.linkedin_url && `LinkedIn linked`,
-        ]
-          .filter(Boolean)
-          .join(" • ") || "Checked public web & LinkedIn sources.",
+        description:
+          [
+            d?.contact_name && `Contact: ${d.contact_name}`,
+            d?.email && `Email found`,
+            d?.phone && `Phone found`,
+            d?.linkedin_url && `Profile linked`,
+          ]
+            .filter(Boolean)
+            .join(" • ") || "Checked business profile details.",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
     },
@@ -253,7 +379,7 @@ export default function LeadAgent() {
         score: "hot",
         notes: "",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -285,7 +411,7 @@ export default function LeadAgent() {
     },
     onSuccess: () => {
       toast({ title: "WhatsApp sent!", description: "Follow-up scheduled automatically." });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Could not send", description: err.message, variant: "destructive" }),
@@ -301,7 +427,7 @@ export default function LeadAgent() {
     onSuccess: () => {
       toast({ title: "Lead updated" });
       setEditingLead(null);
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -319,7 +445,7 @@ export default function LeadAgent() {
         title: "WhatsApp verification complete",
         description: `${json?.onWhatsApp || 0} on WhatsApp • ${json?.notOnWhatsApp || 0} not on WhatsApp (${json?.skippedNoPhone || 0} without phone).`,
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Verification error", description: err.message, variant: "destructive" }),
@@ -334,10 +460,10 @@ export default function LeadAgent() {
     },
     onSuccess: (json) => {
       toast({
-        title: "Bulk enrichment finished",
-        description: `Checked ${json?.processed || 0} leads and found new details for ${json?.enriched || 0}.`,
+        title: "Enrichment complete",
+        description: `Checked ${json?.processed || 0} leads and updated ${json?.enriched || 0}.`,
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] });
+      refreshAll();
     },
     onError: (err: any) =>
       toast({ title: "Bulk enrich failed", description: err.message, variant: "destructive" }),
@@ -353,7 +479,7 @@ export default function LeadAgent() {
     onSuccess: (json) => {
       toast({
         title: "Synced to WhatsApp Contacts",
-        description: `Imported ${json?.imported || 0} new contacts (${json?.skipped || 0} skipped/already saved).`,
+        description: `Imported ${json?.imported || 0} new contacts (${json?.skipped || 0} skipped).`,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/contacts"] });
     },
@@ -369,7 +495,7 @@ export default function LeadAgent() {
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/lead-agent/leads/${id}`);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/leads"] }),
+    onSuccess: () => refreshAll(),
   });
 
   const updateBookingMutation = useMutation({
@@ -380,8 +506,27 @@ export default function LeadAgent() {
     },
     onSuccess: () => {
       toast({ title: "Booking updated" });
-      queryClient.invalidateQueries({ queryKey: ["/api/lead-agent/bookings"] });
+      refreshAll();
     },
+  });
+
+  const confirmBookingWhatsAppMutation = useMutation({
+    mutationFn: async (id: number) => {
+      setConfirmingBookingId(id);
+      const res = await apiRequest("POST", `/api/lead-agent/bookings/${id}/confirm-whatsapp`, {});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to send confirmation");
+      return json;
+    },
+    onSuccess: () => {
+      toast({
+        title: "Booking confirmed on WhatsApp",
+        description: "Confirmation message sent to attendee.",
+      });
+    },
+    onError: (err: any) =>
+      toast({ title: "Could not send", description: err.message, variant: "destructive" }),
+    onSettled: () => setConfirmingBookingId(null),
   });
 
   const copyBookingUrl = () => {
@@ -394,7 +539,7 @@ export default function LeadAgent() {
   if (loadingProfile) {
     return (
       <div className="flex-1 min-h-screen">
-        <Header title="AI Lead Agent" subtitle="B2B prospecting, personalized WhatsApp outreach & call booking" />
+        <Header title="AI Lead Agent" subtitle="Autonomous B2B prospecting, outreach, follow-ups & call booking" />
         <div className="p-6 flex justify-center py-20">
           <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
         </div>
@@ -402,23 +547,22 @@ export default function LeadAgent() {
     );
   }
 
-  // Paid plan gate (Free users see clean upgrade prompt)
   if (entitlement && !entitlement.allowed) {
     return (
       <div className="flex-1 min-h-screen dots-bg">
-        <Header title="AI Lead Agent" subtitle="B2B prospecting, personalized WhatsApp outreach & call booking" />
+        <Header title="AI Lead Agent" subtitle="Autonomous B2B prospecting, outreach, follow-ups & call booking" />
         <main className="p-4 sm:p-6 max-w-2xl mx-auto py-16">
           <Card className="text-center border-2">
             <CardContent className="p-8 space-y-4">
               <div className="mx-auto w-14 h-14 rounded-full bg-amber-100 flex items-center justify-center">
                 <Lock className="w-7 h-7 text-amber-600" />
               </div>
-              <h2 className="text-xl font-bold">Upgrade to Unlock AI Lead Agent</h2>
+              <h2 className="text-xl font-bold">Upgrade to Unlock AI Lead Agents</h2>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Paste your website URL, discover ideal B2B buyers, send personalized WhatsApp outreach
-                & follow-ups, and share your own call booking link—available on{" "}
-                <strong>Professional (₦15,000/mo)</strong> and{" "}
-                <strong>Enterprise (₦45,000/mo)</strong>.
+                Build multiple autonomous AI Lead Agents, discover verified WhatsApp B2B buyers,
+                automate follow-ups, and confirm call bookings—available on{" "}
+                <strong>Professional (₦15,000/mo • 5 searches/mo)</strong> and{" "}
+                <strong>Enterprise (₦45,000/mo • Unlimited)</strong>.
               </p>
               <Button onClick={() => setLocation("/settings?tab=billing")} className="bg-green-600 hover:bg-green-700">
                 Upgrade Plan
@@ -431,13 +575,21 @@ export default function LeadAgent() {
   }
 
   const icp = profile?.icp_summary || {};
-  const contactedCount = leads.filter((l) => ["contacted", "follow_up_sent", "replied", "booked"].includes(l.status)).length;
-  const withPhoneCount = leads.filter((l) => Boolean(l.phone)).length;
-  const waVerifiedCount = leads.filter((l) => l.whatsapp_status === "verified").length;
-  const withEmailCount = leads.filter((l) => Boolean(l.email)).length;
+  const scopedLeads =
+    selectedAgentId === "all" ? leads : leads.filter((l) => l.agent_id === selectedAgentId);
+  const contactedCount = scopedLeads.filter((l) =>
+    ["contacted", "follow_up_sent", "replied", "booked"].includes(l.status)
+  ).length;
+  const followedUpCount = scopedLeads.filter(
+    (l) => Number(l.follow_up_count || 0) > 0 || l.status === "follow_up_sent"
+  ).length;
+  const withPhoneCount = scopedLeads.filter((l) => Boolean(l.phone)).length;
+  const waVerifiedCount = scopedLeads.filter((l) => l.whatsapp_status === "verified").length;
+  const withEmailCount = scopedLeads.filter((l) => Boolean(l.email)).length;
   const bookedCount = bookings.filter((b) => b.status === "scheduled" || b.status === "completed").length;
+  const activeAgentCount = agents.filter((a) => a.status === "active").length;
 
-  const filteredLeads = leads.filter((l) => {
+  const filteredLeads = scopedLeads.filter((l) => {
     if (leadFilter === "wa_verified" && l.whatsapp_status !== "verified") return false;
     if (leadFilter === "has_phone" && !l.phone) return false;
     if (leadFilter === "has_email" && !l.email) return false;
@@ -455,44 +607,64 @@ export default function LeadAgent() {
   return (
     <div className="flex-1 min-h-screen min-w-0 max-w-full overflow-x-hidden dots-bg">
       <Header
-        title="AI Lead Agent"
-        subtitle="Discover B2B buyers, send personalized WhatsApp outreach, follow up & book calls"
+        title="AI Lead Agent Studio"
+        subtitle="Create autonomous AI agents that scale prospects, message on WhatsApp, follow up & confirm bookings"
       />
 
       <main className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
-        {/* Top Metrics */}
+        {/* Top KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Card>
-            <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Total B2B Leads</p>
-              <p className="text-2xl font-bold mt-1">{leads.length}</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                {withPhoneCount} phone • {withEmailCount} email
-              </p>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">AI Lead Agents</p>
+                <p className="text-2xl font-bold mt-1">{agents.length}</p>
+                <p className="text-[11px] text-emerald-600 mt-0.5">{activeAgentCount} active</p>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center">
+                <Bot className="w-5 h-5" />
+              </div>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Outreach Sent</p>
-              <p className="text-2xl font-bold mt-1 text-blue-600">{contactedCount}</p>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">B2B Prospects</p>
+                <p className="text-2xl font-bold mt-1">{scopedLeads.length}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {waVerifiedCount} on WhatsApp • {withEmailCount} email
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
+                <Target className="w-5 h-5" />
+              </div>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Calls Booked</p>
-              <p className="text-2xl font-bold mt-1 text-emerald-600">{bookedCount}</p>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">Outreach & Follow-Ups</p>
+                <p className="text-2xl font-bold mt-1 text-blue-600">{contactedCount}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {followedUpCount} followed up
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                <Send className="w-5 h-5" />
+              </div>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground">Your Booking Link</p>
-                <p className="text-xs font-medium truncate mt-1">
+                <p className="text-xs text-muted-foreground">Calls Booked</p>
+                <p className="text-2xl font-bold mt-1 text-emerald-600">{bookedCount}</p>
+                <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                   /book/{profile?.booking_slug}
                 </p>
               </div>
-              <Button size="icon" variant="outline" className="h-8 w-8 shrink-0" onClick={copyBookingUrl}>
-                <Copy className="w-3.5 h-3.5" />
+              <Button size="icon" variant="outline" className="h-9 w-9 shrink-0" onClick={copyBookingUrl} title="Copy booking link">
+                <Copy className="w-4 h-4" />
               </Button>
             </CardContent>
           </Card>
@@ -501,11 +673,11 @@ export default function LeadAgent() {
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <div className="overflow-x-auto pb-1">
             <TabsList className="inline-flex w-auto sm:grid sm:grid-cols-4 sm:w-full">
+              <TabsTrigger value="agents" className="gap-1.5 whitespace-nowrap">
+                <Bot className="w-4 h-4" /> Agents & Leads ({scopedLeads.length})
+              </TabsTrigger>
               <TabsTrigger value="icp" className="gap-1.5 whitespace-nowrap">
                 <Target className="w-4 h-4" /> Business & ICP
-              </TabsTrigger>
-              <TabsTrigger value="leads" className="gap-1.5 whitespace-nowrap">
-                <Sparkles className="w-4 h-4" /> B2B Leads ({leads.length})
               </TabsTrigger>
               <TabsTrigger value="booking" className="gap-1.5 whitespace-nowrap">
                 <Link2 className="w-4 h-4" /> Booking Link
@@ -516,140 +688,270 @@ export default function LeadAgent() {
             </TabsList>
           </div>
 
-          {/* ─── TAB 1: BUSINESS & ICP ─── */}
-          <TabsContent value="icp">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Train Your Lead Agent</CardTitle>
-                  <CardDescription>
-                    Paste your website URL or describe what you sell. AI builds your Ideal Customer
-                    Profile and WhatsApp outreach scripts automatically.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label>Business Name</Label>
-                    <Input
-                      placeholder="e.g. Lagos Solar Solutions"
-                      value={profileForm.business_name}
-                      onChange={(e) => setProfileForm({ ...profileForm, business_name: e.target.value })}
-                    />
+          {/* ─── TAB 1: MULTI-AGENT WORKFLOW STUDIO + LEADS ─── */}
+          <TabsContent value="agents" className="space-y-5">
+            {/* Prompt-Driven Autonomous Agent Builder */}
+            <Card className="border-primary/20 shadow-sm">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Wand2 className="w-4 h-4 text-primary" />
+                      Launch a New AI Lead Agent from Instructions
+                    </CardTitle>
+                    <CardDescription className="mt-0.5">
+                      Type what you want to achieve — your agent scales prospects, verifies WhatsApp numbers,
+                      messages decision-makers, sends follow-ups, and confirms bookings automatically.
+                    </CardDescription>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>Website URL (optional)</Label>
-                    <div className="flex gap-2">
-                      <Globe className="w-4 h-4 text-muted-foreground mt-3 shrink-0" />
-                      <Input
-                        placeholder="https://yourbusiness.com"
-                        value={profileForm.website_url}
-                        onChange={(e) => setProfileForm({ ...profileForm, website_url: e.target.value })}
+                  {leadQuota && (
+                    <Badge
+                      variant={
+                        leadQuota.isUnlimited
+                          ? "default"
+                          : leadQuota.remaining > 0
+                          ? "secondary"
+                          : "destructive"
+                      }
+                      className="text-xs"
+                    >
+                      {leadQuota.isUnlimited
+                        ? `Unlimited Monthly Searches (${leadQuota.planName})`
+                        : `${leadQuota.usedThisMonth}/${leadQuota.limit} monthly searches used (${leadQuota.remaining} left)`}
+                    </Badge>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {AGENT_PROMPT_TEMPLATES.map((tpl) => (
+                    <button
+                      type="button"
+                      key={tpl.label}
+                      onClick={() => {
+                        setAgentName(tpl.label);
+                        setAgentPrompt(tpl.prompt);
+                      }}
+                      className="text-[11px] px-2.5 py-1 rounded-full bg-muted hover:bg-primary/10 hover:text-primary transition-colors border"
+                    >
+                      + {tpl.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+                  <Input
+                    className="md:col-span-1"
+                    placeholder="Agent name (optional)"
+                    value={agentName}
+                    onChange={(e) => setAgentName(e.target.value)}
+                  />
+                  <Textarea
+                    rows={2}
+                    className="md:col-span-3 min-h-[42px]"
+                    placeholder='Describe your goal, e.g. "Find boutique hotels in Lagos, pitch General Managers & HR on WhatsApp, follow up after 24h, and book demo calls."'
+                    value={agentPrompt}
+                    onChange={(e) => setAgentPrompt(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <Switch
+                        checked={agentOptions.autoFindLeads}
+                        onCheckedChange={(v) => setAgentOptions({ ...agentOptions, autoFindLeads: v })}
                       />
-                    </div>
+                      <span>Auto-Scale Leads</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <Switch
+                        checked={agentOptions.autoVerifyWhatsapp}
+                        onCheckedChange={(v) => setAgentOptions({ ...agentOptions, autoVerifyWhatsapp: v })}
+                      />
+                      <span>Verify WhatsApp</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <Switch
+                        checked={agentOptions.autoSendOutreach}
+                        onCheckedChange={(v) => setAgentOptions({ ...agentOptions, autoSendOutreach: v })}
+                      />
+                      <span>Auto-Send Outreach</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <Switch
+                        checked={agentOptions.autoFollowUp}
+                        onCheckedChange={(v) => setAgentOptions({ ...agentOptions, autoFollowUp: v })}
+                      />
+                      <span>Auto Follow-Up ({agentOptions.followUpDelayHours}h)</span>
+                    </label>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>Instructions / Target Offer</Label>
-                    <Textarea
-                      rows={4}
-                      placeholder="e.g. We supply commercial solar inverters to hotels, schools, and supermarkets in Lagos and Abuja with 12-month warranty."
-                      value={profileForm.instructions}
-                      onChange={(e) => setProfileForm({ ...profileForm, instructions: e.target.value })}
-                    />
-                  </div>
+
                   <Button
-                    className="w-full gap-2"
-                    disabled={analyzeMutation.isPending}
-                    onClick={() => analyzeMutation.mutate()}
+                    disabled={!agentPrompt.trim() || createAgentMutation.isPending}
+                    onClick={() => createAgentMutation.mutate()}
+                    className="bg-green-600 hover:bg-green-700 gap-1.5"
                   >
-                    {analyzeMutation.isPending ? (
+                    {createAgentMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    Analyze Business & Build ICP
+                    Launch AI Agent
                   </Button>
-                </CardContent>
-              </Card>
+                </div>
+              </CardContent>
+            </Card>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">AI Ideal Customer Profile</CardTitle>
-                  <CardDescription>Used to target leads and personalize WhatsApp messages</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm">
-                  {icp?.summary ? (
-                    <>
-                      <p className="text-muted-foreground">{icp.summary}</p>
-                      <div>
-                        <p className="font-semibold mb-1.5">Target Industries</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(icp.targetIndustries || []).map((x: string, i: number) => (
-                            <Badge key={i} variant="secondary">{x}</Badge>
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <p className="font-semibold mb-1.5">Decision Makers</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(icp.buyerTitles || []).map((x: string, i: number) => (
-                            <Badge key={i} variant="outline">{x}</Badge>
-                          ))}
-                        </div>
-                      </div>
-                      {icp.whatsappOpenerTemplate && (
-                        <div className="p-3 rounded-lg bg-muted/40 border space-y-1">
-                          <p className="text-xs font-semibold">Suggested WhatsApp Opener</p>
-                          <p className="text-xs text-muted-foreground whitespace-pre-wrap">
-                            {icp.whatsappOpenerTemplate}
-                          </p>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="py-10 text-center text-muted-foreground text-xs">
-                      Enter your website URL or instructions and click{" "}
-                      <strong>Analyze Business & Build ICP</strong>.
-                    </div>
+            {/* Active Agents Cards */}
+            {agents.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">Your AI Lead Agents ({agents.length})</h3>
+                  {selectedAgentId !== "all" && (
+                    <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setSelectedAgentId("all")}>
+                      Show All Prospects
+                    </Button>
                   )}
-                </CardContent>
-              </Card>
-            </div>
-          </TabsContent>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {agents.map((agent) => {
+                    const isSelected = selectedAgentId === agent.id;
+                    const isRunning = runningAgentId === agent.id;
+                    return (
+                      <Card
+                        key={agent.id}
+                        className={`transition-all cursor-pointer ${
+                          isSelected ? "ring-2 ring-primary border-primary" : "hover:border-primary/40"
+                        }`}
+                        onClick={() => setSelectedAgentId(isSelected ? "all" : agent.id)}
+                      >
+                        <CardContent className="p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Bot className="w-4 h-4 text-primary shrink-0" />
+                                <h4 className="font-semibold text-sm truncate">{agent.name}</h4>
+                              </div>
+                              <p className="text-xs text-muted-foreground line-clamp-2 mt-1">
+                                {agent.goal_prompt}
+                              </p>
+                            </div>
+                            <div
+                              className="flex items-center gap-1.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Switch
+                                checked={agent.status === "active"}
+                                onCheckedChange={(checked) =>
+                                  toggleAgentStatusMutation.mutate({
+                                    id: agent.id,
+                                    status: checked ? "active" : "paused",
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
 
-          {/* ─── TAB 2: B2B LEADS ─── */}
-          <TabsContent value="leads" className="space-y-4">
+                          <div className="grid grid-cols-4 gap-1.5 text-center bg-muted/40 rounded-md p-2 text-[11px]">
+                            <div>
+                              <p className="font-bold">{agent.total_leads ?? 0}</p>
+                              <p className="text-muted-foreground">Leads</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-emerald-600">{agent.verified_wa ?? 0}</p>
+                              <p className="text-muted-foreground">WhatsApp</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-blue-600">{agent.messaged ?? 0}</p>
+                              <p className="text-muted-foreground">Sent</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-violet-600">{agent.booked ?? 0}</p>
+                              <p className="text-muted-foreground">Booked</p>
+                            </div>
+                          </div>
+
+                          {agent.last_run_summary && (
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {agent.last_run_summary}
+                            </p>
+                          )}
+
+                          <div
+                            className="flex items-center justify-between gap-2 pt-1 border-t"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isRunning}
+                              onClick={() => runAgentMutation.mutate(agent.id)}
+                              className="h-7 text-xs gap-1 flex-1"
+                            >
+                              {isRunning ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Play className="w-3 h-3" />
+                              )}
+                              Run Cycle Now
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive shrink-0"
+                              onClick={() => deleteAgentMutation.mutate(agent.id)}
+                              title="Delete Agent"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Live Workflow Pipeline Bar */}
+            <Card>
+              <CardContent className="p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <Badge variant="outline" className="gap-1 py-1">
+                      1. Discover ({scopedLeads.length})
+                    </Badge>
+                    <ArrowRight className="w-3.5 h-3.5 text-muted-foreground hidden sm:inline" />
+                    <Badge variant="outline" className="gap-1 py-1 border-emerald-300 text-emerald-700 bg-emerald-50">
+                      2. WhatsApp Verified ({waVerifiedCount})
+                    </Badge>
+                    <ArrowRight className="w-3.5 h-3.5 text-muted-foreground hidden sm:inline" />
+                    <Badge variant="outline" className="gap-1 py-1 border-blue-300 text-blue-700 bg-blue-50">
+                      3. Messaged ({contactedCount})
+                    </Badge>
+                    <ArrowRight className="w-3.5 h-3.5 text-muted-foreground hidden sm:inline" />
+                    <Badge variant="outline" className="gap-1 py-1">
+                      4. Follow-Up ({followedUpCount})
+                    </Badge>
+                    <ArrowRight className="w-3.5 h-3.5 text-muted-foreground hidden sm:inline" />
+                    <Badge variant="outline" className="gap-1 py-1 border-violet-300 text-violet-700 bg-violet-50">
+                      5. Confirmed Bookings ({bookedCount})
+                    </Badge>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Quick Prospect Search & Bulk Tools (Clean — no internal source names shown) */}
             <Card>
               <CardContent className="p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">Discovery Sources:</span>
-                    <Badge variant="default" className="text-[10px]">
-                      {[
-                        enrichment?.googleMapsConfigured ? "Google Maps" : "OpenStreetMap Fallback",
-                        enrichment?.firecrawlConfigured ? "Firecrawl Cloud" : null,
-                        "Multi-Page Crawler",
-                        "Public LinkedIn",
-                      ]
-                        .filter(Boolean)
-                        .join(" + ")}
-                    </Badge>
-                    {leadQuota && (
-                      <Badge
-                        variant={
-                          leadQuota.isUnlimited
-                            ? "default"
-                            : leadQuota.remaining > 0
-                            ? "secondary"
-                            : "destructive"
-                        }
-                        className="text-[10px]"
-                      >
-                        {leadQuota.isUnlimited
-                          ? `Unlimited searches/mo (${leadQuota.planName})`
-                          : `${leadQuota.usedThisMonth}/${leadQuota.limit} searches used this month (${leadQuota.remaining} left)`}
-                      </Badge>
-                    )}
-                  </div>
+                  <span className="text-xs font-semibold text-foreground">
+                    {selectedAgentId === "all"
+                      ? "All B2B Prospects"
+                      : `Prospects for: ${agents.find((a) => a.id === selectedAgentId)?.name || "Selected Agent"}`}
+                  </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       size="sm"
@@ -691,7 +993,7 @@ export default function LeadAgent() {
                       ) : (
                         <UserPlus className="w-3 h-3" />
                       )}
-                      Push to Contacts ({withPhoneCount})
+                      Push to Contacts
                     </Button>
                     <Button
                       size="sm"
@@ -717,27 +1019,24 @@ export default function LeadAgent() {
                 <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center">
                   <Input
                     className="flex-1"
-                    placeholder='e.g. "Hotels, private schools, clinics or tech agencies"'
+                    placeholder='Quick search, e.g. "Hotels, private schools, clinics or tech startups"'
                     value={discoverQuery}
                     onChange={(e) => setDiscoverQuery(e.target.value)}
                   />
                   <Input
-                    className="lg:w-56"
+                    className="lg:w-52"
                     placeholder="Founder, CEO, Director, HR"
                     value={targetRoles}
                     onChange={(e) => setTargetRoles(e.target.value)}
                   />
                   <Input
-                    className="lg:w-44"
+                    className="lg:w-40"
                     placeholder="Lagos, Nigeria"
                     value={discoverLocation}
                     onChange={(e) => setDiscoverLocation(e.target.value)}
                   />
                   <Button
-                    disabled={
-                      discoverMutation.isPending ||
-                      (leadQuota && !leadQuota.allowed)
-                    }
+                    disabled={discoverMutation.isPending || (leadQuota && !leadQuota.allowed)}
                     onClick={() => discoverMutation.mutate()}
                     className="gap-1.5"
                   >
@@ -762,7 +1061,7 @@ export default function LeadAgent() {
                   </Button>
                 </div>
 
-                {leads.length > 0 && (
+                {scopedLeads.length > 0 && (
                   <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t items-stretch sm:items-center justify-between">
                     <Input
                       className="sm:max-w-xs h-8 text-xs"
@@ -773,7 +1072,7 @@ export default function LeadAgent() {
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [
-                          ["all", `All (${leads.length})`],
+                          ["all", `All (${scopedLeads.length})`],
                           ["wa_verified", `On WhatsApp (${waVerifiedCount})`],
                           ["has_phone", `Has Phone (${withPhoneCount})`],
                           ["has_email", `Has Email (${withEmailCount})`],
@@ -801,21 +1100,15 @@ export default function LeadAgent() {
             {filteredLeads.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                  {leads.length === 0 ? (
-                    <>
-                      No B2B leads yet. Enter an industry like <strong>Hotels</strong>,{" "}
-                      <strong>Schools</strong>, or <strong>Fintech</strong> and click{" "}
-                      <strong>Find Leads</strong>.
-                    </>
-                  ) : (
-                    "No leads match your current filter."
-                  )}
+                  {scopedLeads.length === 0
+                    ? "No prospects yet. Launch an AI Agent above or run a quick search."
+                    : "No leads match your current filter."}
                 </CardContent>
               </Card>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {filteredLeads.map((lead) => (
-                  <Card key={lead.id}>
+                  <Card key={lead.id} className="hover:shadow-sm transition-shadow">
                     <CardContent className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-3 min-w-0">
@@ -882,17 +1175,20 @@ export default function LeadAgent() {
                                   </button>
                                 )}
                                 {Array.isArray(lead.enrichment_data?.allPhonesFound) &&
-                                  lead.enrichment_data.allPhonesFound.filter((p: string) => p !== lead.phone).slice(0, 2).map((altPhone: string) => (
-                                    <button
-                                      type="button"
-                                      key={altPhone}
-                                      onClick={() => updateLeadMutation.mutate({ id: lead.id, phone: altPhone })}
-                                      title="Use this phone number as primary"
-                                      className="text-[10px] px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground"
-                                    >
-                                      +{altPhone}
-                                    </button>
-                                  ))}
+                                  lead.enrichment_data.allPhonesFound
+                                    .filter((p: string) => p !== lead.phone)
+                                    .slice(0, 2)
+                                    .map((altPhone: string) => (
+                                      <button
+                                        type="button"
+                                        key={altPhone}
+                                        onClick={() => updateLeadMutation.mutate({ id: lead.id, phone: altPhone })}
+                                        title="Switch to this phone number"
+                                        className="text-[10px] px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground"
+                                      >
+                                        +{altPhone}
+                                      </button>
+                                    ))}
                               </p>
                               {lead.email ? (
                                 <p className="flex flex-wrap items-center gap-1.5">
@@ -900,7 +1196,7 @@ export default function LeadAgent() {
                                   <span className="truncate">{lead.email}</span>
                                   {lead.email_verified && (
                                     <Badge variant="outline" className="text-[9px] text-emerald-700 border-emerald-300 px-1 py-0">
-                                      MX verified
+                                      Verified
                                     </Badge>
                                   )}
                                 </p>
@@ -918,21 +1214,17 @@ export default function LeadAgent() {
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[#0A66C2] hover:underline"
                                   >
-                                    <Linkedin className="w-3 h-3" /> LinkedIn
+                                    <Linkedin className="w-3 h-3" /> Profile
                                   </a>
                                 )}
-                                {(lead.website || lead.source_url) && (
+                                {lead.website && (
                                   <a
-                                    href={
-                                      (lead.website || lead.source_url).startsWith("http")
-                                        ? lead.website || lead.source_url
-                                        : `https://${lead.website || lead.source_url}`
-                                    }
+                                    href={lead.website.startsWith("http") ? lead.website : `https://${lead.website}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
                                   >
-                                    <Globe className="w-3 h-3" /> Source
+                                    <Globe className="w-3 h-3" /> Website
                                   </a>
                                 )}
                               </div>
@@ -1000,11 +1292,6 @@ export default function LeadAgent() {
                             sendWhatsAppMutation.isPending
                           }
                           onClick={() => sendWhatsAppMutation.mutate({ leadId: lead.id, isFollowUp: false })}
-                          title={
-                            lead.whatsapp_status === "not_on_whatsapp"
-                              ? "This number is not on WhatsApp"
-                              : "Send WhatsApp message"
-                          }
                           className="gap-1.5 text-xs bg-green-600 hover:bg-green-700"
                         >
                           <Send className="w-3.5 h-3.5" />
@@ -1033,13 +1320,114 @@ export default function LeadAgent() {
             )}
           </TabsContent>
 
+          {/* ─── TAB 2: BUSINESS & ICP ─── */}
+          <TabsContent value="icp">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Train Your Lead Agents</CardTitle>
+                  <CardDescription>
+                    Paste your website URL or describe what you sell. Every AI Lead Agent uses this
+                    knowledge base to target the right decision-makers.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Business Name</Label>
+                    <Input
+                      placeholder="e.g. Lagos Solar Solutions"
+                      value={profileForm.business_name}
+                      onChange={(e) => setProfileForm({ ...profileForm, business_name: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Website URL (optional)</Label>
+                    <div className="flex gap-2">
+                      <Globe className="w-4 h-4 text-muted-foreground mt-3 shrink-0" />
+                      <Input
+                        placeholder="https://yourbusiness.com"
+                        value={profileForm.website_url}
+                        onChange={(e) => setProfileForm({ ...profileForm, website_url: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Core Offer & Value Proposition</Label>
+                    <Textarea
+                      rows={4}
+                      placeholder="e.g. We supply commercial solar inverters to hotels, schools, and supermarkets in Lagos and Abuja with 12-month warranty."
+                      value={profileForm.instructions}
+                      onChange={(e) => setProfileForm({ ...profileForm, instructions: e.target.value })}
+                    />
+                  </div>
+                  <Button
+                    className="w-full gap-2"
+                    disabled={analyzeMutation.isPending}
+                    onClick={() => analyzeMutation.mutate()}
+                  >
+                    {analyzeMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    Analyze Business & Build ICP
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">AI Ideal Customer Profile</CardTitle>
+                  <CardDescription>Shared brain used across your autonomous agents</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-sm">
+                  {icp?.summary ? (
+                    <>
+                      <p className="text-muted-foreground">{icp.summary}</p>
+                      <div>
+                        <p className="font-semibold mb-1.5">Target Industries</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(icp.targetIndustries || []).map((x: string, i: number) => (
+                            <Badge key={i} variant="secondary">{x}</Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="font-semibold mb-1.5">Decision Makers</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(icp.buyerTitles || []).map((x: string, i: number) => (
+                            <Badge key={i} variant="outline">{x}</Badge>
+                          ))}
+                        </div>
+                      </div>
+                      {icp.whatsappOpenerTemplate && (
+                        <div className="p-3 rounded-lg bg-muted/40 border space-y-1">
+                          <p className="text-xs font-semibold">Suggested WhatsApp Opener</p>
+                          <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+                            {icp.whatsappOpenerTemplate}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="py-10 text-center text-muted-foreground text-xs">
+                      Enter your website URL or offer and click{" "}
+                      <strong>Analyze Business & Build ICP</strong>.
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+
           {/* ─── TAB 3: BOOKING LINK SETTINGS ─── */}
           <TabsContent value="booking">
             <Card className="max-w-2xl">
               <CardHeader>
                 <CardTitle className="text-base">Your Personal Call Booking Link</CardTitle>
                 <CardDescription>
-                  Automatically included in AI outreach messages so hot leads can book a call in one tap.
+                  Included automatically in agent outreach & follow-ups. New bookings trigger an
+                  automatic WhatsApp confirmation.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -1168,20 +1556,36 @@ export default function LeadAgent() {
                         </p>
                         {b.notes && <p className="text-xs text-gray-600">{b.notes}</p>}
                       </div>
-                      <Select
-                        value={b.status}
-                        onValueChange={(status) => updateBookingMutation.mutate({ id: b.id, status })}
-                      >
-                        <SelectTrigger className="w-full sm:w-36 h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="scheduled">Scheduled</SelectItem>
-                          <SelectItem value="completed">Completed</SelectItem>
-                          <SelectItem value="no_show">No-Show</SelectItem>
-                          <SelectItem value="cancelled">Cancelled</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={confirmingBookingId === b.id}
+                          onClick={() => confirmBookingWhatsAppMutation.mutate(b.id)}
+                          className="h-8 text-xs gap-1.5 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                        >
+                          {confirmingBookingId === b.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          Confirm on WhatsApp
+                        </Button>
+                        <Select
+                          value={b.status}
+                          onValueChange={(status) => updateBookingMutation.mutate({ id: b.id, status })}
+                        >
+                          <SelectTrigger className="w-full sm:w-36 h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="scheduled">Scheduled</SelectItem>
+                            <SelectItem value="completed">Completed</SelectItem>
+                            <SelectItem value="no_show">No-Show</SelectItem>
+                            <SelectItem value="cancelled">Cancelled</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </CardContent>
                   </Card>
                 ))}
@@ -1191,11 +1595,12 @@ export default function LeadAgent() {
         </Tabs>
       </main>
 
+      {/* Add Lead Modal */}
       <Dialog open={showAddLead} onOpenChange={setShowAddLead}>
         <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add B2B Lead</DialogTitle>
-            <DialogDescription>Enter a target company and verified WhatsApp number.</DialogDescription>
+            <DialogDescription>Enter a target company and WhatsApp number.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1266,9 +1671,9 @@ export default function LeadAgent() {
               </div>
             </div>
             <div className="space-y-1">
-              <Label>LinkedIn URL (optional)</Label>
+              <Label>Profile Link (optional)</Label>
               <Input
-                placeholder="https://linkedin.com/in/..."
+                placeholder="https://..."
                 value={leadForm.linkedin_url}
                 onChange={(e) => setLeadForm({ ...leadForm, linkedin_url: e.target.value })}
               />
@@ -1370,7 +1775,7 @@ export default function LeadAgent() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>LinkedIn URL</Label>
+                  <Label>Profile Link</Label>
                   <Input
                     value={editingLead.linkedin_url || ""}
                     onChange={(e) => setEditingLead({ ...editingLead, linkedin_url: e.target.value })}
