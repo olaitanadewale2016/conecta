@@ -76,40 +76,42 @@ export default function Header({
   // UI unchanged --------------------------------------
   return (
     <>
-      <header className="bg-white shadow-sm border-b border-gray-100  px-4 sm:px-6 py-4">
-        <div className="flex items-center justify-between flex-wrap">
-          <div className="flex items-center gap-3">
+      <header className="bg-white shadow-sm border-b border-gray-100 px-3 sm:px-6 py-3 sm:py-4">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               onClick={toggle}
-              className="lg:hidden   p-2 bg-white rounded-lg shadow-md hover:bg-gray-50"
+              className="lg:hidden p-2 shrink-0 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-gray-50"
+              aria-label="Open menu"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-4 h-4 text-gray-700" />
             </button>
-            <div>
-              <h1 className="  text-base sm:text-lg lg:text-2xl font-bold text-gray-900">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg lg:text-2xl font-bold text-gray-900 truncate">
                 {title}
               </h1>
               {subtitle && (
-                <p className="text-sm text-gray-600 hidden lg:block  ">
+                <p className="text-sm text-gray-600 hidden lg:block truncate">
                   {subtitle}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex items-center space-x-2 sm:space-x-4 ">
-            <div className=" w-fit  ">
-              {action && (
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            {action && (
+              <div className="hidden sm:block">
                 <Button
                   onClick={action.onClick}
-                  className="bg-green-600 text-white px-3 py-1 flex items-center gap-2"
+                  size="sm"
+                  className="bg-green-600 hover:bg-green-700 text-white px-3 flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{action.label}</span>
                 </Button>
-              )}
-            </div>
-            <div className=" w-fit hidden sm:block ">
+              </div>
+            )}
+            <div className="hidden md:block">
               <LanguageSelector />
             </div>
 
@@ -117,14 +119,14 @@ export default function Header({
               <>
                 <button
                   onClick={() => setLocation("/settings?tab=support")}
-                  className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+                  className="hidden sm:inline-flex p-2 rounded-lg hover:bg-gray-100 transition-colors"
                   title="Support"
                 >
                   <Headphones className="w-5 h-5 text-gray-600" />
                 </button>
                 <button
                   onClick={() => setLocation("/settings?tab=message_logs")}
-                  className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+                  className="hidden sm:inline-flex p-2 rounded-lg hover:bg-gray-100 transition-colors"
                   title="Message Logs"
                 >
                   <ScrollText className="w-5 h-5 text-gray-600" />
@@ -133,9 +135,9 @@ export default function Header({
               </>
             )}
 
-            <div className="relative" ref={dropdownRef}>
+            <div className="relative shrink-0" ref={dropdownRef}>
               <button
-                className="w-10 h-10 rounded-full overflow-hidden border-2"
+                className="w-8 h-8 sm:w-10 sm:h-10 rounded-full overflow-hidden border-2 border-gray-200"
                 onClick={() => setDropdownOpen((x) => !x)}
               >
                 <img
@@ -186,6 +188,19 @@ export default function Header({
             </div>
           </div>
         </div>
+
+        {action && (
+          <div className="sm:hidden mt-2.5">
+            <Button
+              onClick={action.onClick}
+              size="sm"
+              className="w-full bg-green-600 hover:bg-green-700 text-white flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{action.label}</span>
+            </Button>
+          </div>
+        )}
       </header>
 
     </>

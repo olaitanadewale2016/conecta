@@ -52,6 +52,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/auth-context";
+import Header from "@/components/layout/header";
 import AutomationFlowBuilder from "@/components/automation-flow-builder/AutomationFlowBuilder";
 import { useTranslation } from "@/lib/i18n";
 
@@ -292,7 +293,12 @@ export default function Automations() {
 
   if (isLoading) {
     return (
-      <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
+      <div className="flex-1 min-h-screen min-w-0 max-w-full overflow-x-hidden">
+        <Header
+          title="Automation Flows"
+          subtitle="Create and manage conversation flows with drag-and-drop visual builder"
+        />
+        <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="h-7 w-48 bg-gray-200 rounded animate-pulse mb-2" />
@@ -323,17 +329,18 @@ export default function Automations() {
           ))}
         </div>
       </div>
+      </div>
     );
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 min-w-0 max-w-full overflow-x-hidden">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold text-gray-900">Automation Flows</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Create and manage conversation flows with drag-and-drop visual builder</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+    <div className="flex-1 min-h-screen min-w-0 max-w-full overflow-x-hidden">
+      <Header
+        title="Automation Flows"
+        subtitle="Create and manage conversation flows with drag-and-drop visual builder"
+      />
+      <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 min-w-0 max-w-full overflow-x-hidden">
+      <div className="flex flex-wrap items-center justify-end gap-2">
           {automations.length === 0 && (
             <Button
               variant="outline"
@@ -365,7 +372,6 @@ export default function Automations() {
             <Plus className="h-4 w-4" />
             Create New Flow
           </Button>
-        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -656,6 +662,7 @@ export default function Automations() {
           </div>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   );
 }
