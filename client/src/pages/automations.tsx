@@ -49,6 +49,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/auth-context";
 import AutomationFlowBuilder from "@/components/automation-flow-builder/AutomationFlowBuilder";
 import { useTranslation } from "@/lib/i18n";
@@ -224,6 +226,43 @@ export default function Automations() {
     }
   }, [activeChannel?.id]);
 
+  const [showAIDialog, setShowAIDialog] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+
+  const aiGenerateMutation = useMutation({
+    mutationFn: async (promptText: string) => {
+      const res = await apiRequest("POST", "/api/automations/ai-generate", {
+        prompt: promptText,
+        channelId: activeChannel?.id,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to generate automation");
+      }
+      return json?.data;
+    },
+    onSuccess: (createdAutomation) => {
+      toast({
+        title: "Automation created with AI",
+        description: "Review your generated flow in the builder, then toggle it active when ready.",
+      });
+      setAiPrompt("");
+      setShowAIDialog(false);
+      queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
+      if (createdAutomation) {
+        setSelectedAutomation(createdAutomation);
+        setShowFlowBuilder(true);
+      }
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Could not generate flow",
+        description: err?.message || "Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleCloseFlowBuilder = () => {
     setShowFlowBuilder(false);
     setSelectedAutomation(null);
@@ -292,6 +331,15 @@ export default function Automations() {
               Load Sample Templates
             </Button>
           )}
+          <Button
+            variant="outline"
+            onClick={() => setShowAIDialog(true)}
+            disabled={user?.username === "demouser"}
+            className="gap-1.5"
+          >
+            <Sparkles className="h-4 w-4 text-primary" />
+            Create with AI
+          </Button>
           <Button
             onClick={handleCreateNew}
             className="gap-1.5"
@@ -537,6 +585,57 @@ export default function Automations() {
             onClose={handleCloseFlowBuilder}
             onDraftSaved={refreshDrafts}
           />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showAIDialog} onOpenChange={setShowAIDialog}>
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-primary" />
+              Create Automation with AI
+            </DialogTitle>
+            <DialogDescription>
+              Describe what your automation should do in plain English. Conecta will build the
+              flow for you to review and edit in the visual builder.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="ai-automation-prompt">Your Prompt</Label>
+              <Textarea
+                id="ai-automation-prompt"
+                rows={4}
+                placeholder='e.g. When a customer messages "price" or "cost", greet them warmly, share our pricing options, ask for their name and preferred plan, then thank them.'
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                disabled={aiGenerateMutation.isPending}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowAIDialog(false)}
+                disabled={aiGenerateMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={aiGenerateMutation.isPending || aiPrompt.trim().length < 5}
+                onClick={() => aiGenerateMutation.mutate(aiPrompt.trim())}
+                className="gap-1.5"
+              >
+                {aiGenerateMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                Generate Flow
+              </Button>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

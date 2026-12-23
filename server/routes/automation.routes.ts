@@ -166,4 +166,219 @@ export function registerAutomationRoutes(app: Express) {
   app.post('/api/automations/cleanup-expired', requireAuth, cleanupExpiredExecutions);
 
   app.post('/api/automations/seed-templates', requireAuth, seedAutomationTemplates);
+
+  // AI Prompt -> Automation Flow generator (uses superadmin's global Gemini/AI config)
+  app.post(
+    "/api/automations/ai-generate",
+    requireAuth,
+    extractChannelId,
+    requireSubscription("automation"),
+    async (req: any, res: any) => {
+      try {
+        const prompt = String(req.body?.prompt || "").trim();
+        const channelId = req.channelId || req.body?.channelId || null;
+        if (!prompt || prompt.length < 5) {
+          return res.status(400).json({
+            success: false,
+            error: "Please describe the automation you want to create.",
+          });
+        }
+
+        const { getActiveAISettingsForChannel, generateAICompletion } = await import(
+          "../services/ai.service"
+        );
+        const aiConfig = await getActiveAISettingsForChannel(channelId);
+        if (!aiConfig?.apiKey) {
+          return res.status(400).json({
+            success: false,
+            error: "AI service is not configured yet. Please contact your administrator.",
+          });
+        }
+
+        const systemPrompt = `You design WhatsApp automation workflows for Conecta.
+Convert the user's request into a valid JSON object matching this EXACT schema (no markdown, no explanation):
+{
+  "name": "Short descriptive flow name (3-6 words)",
+  "description": "One sentence explaining what this automation does",
+  "trigger": "message_received",
+  "triggerConfig": {
+    "keywords": ["optional", "trigger", "words"],
+    "matchType": "any"
+  },
+  "steps": [
+    {
+      "type": "custom_reply",
+      "label": "Short node title",
+      "message": "Friendly WhatsApp message text"
+    },
+    {
+      "type": "user_reply",
+      "label": "Ask Question",
+      "question": "What is your name?",
+      "saveAs": "customer_name"
+    },
+    {
+      "type": "time_gap",
+      "label": "Wait 10s",
+      "delay": 10
+    }
+  ]
+}
+
+Rules:
+- "trigger" must be either "new_conversation" or "message_received".
+- "steps" must have 2 to 6 steps in logical order.
+- Allowed step types ONLY: "custom_reply", "user_reply", "time_gap", "mark_as_read".
+- Keep WhatsApp messages concise, warm, well-formatted, and natural (can use simple emojis and {{variable}} placeholders from prior user_reply saveAs fields).
+- If the user mentions keywords (e.g. "price", "order", "book"), include them in triggerConfig.keywords. For general welcome flows, leave triggerConfig.keywords as [].`;
+
+        const raw = await generateAICompletion(
+          aiConfig,
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          { jsonMode: true, timeoutMs: 45_000 }
+        );
+
+        if (!raw) {
+          return res.status(502).json({
+            success: false,
+            error: "AI returned an empty response. Please try again.",
+          });
+        }
+
+        let cleaned = raw.trim();
+        cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        let parsed: any;
+        try {
+          parsed = JSON.parse(cleaned);
+        } catch {
+          const match = cleaned.match(/\{[\s\S]*\}/);
+          if (!match) {
+            return res.status(502).json({
+              success: false,
+              error: "Could not parse AI-generated flow. Please rephrase your prompt.",
+            });
+          }
+          parsed = JSON.parse(match[0]);
+        }
+
+        const { db } = await import("../db");
+        const { automations, automationNodes, automationEdges } = await import("@shared/schema");
+
+        const userId = req.session?.user?.id || req.user?.id || null;
+        const trigger =
+          parsed.trigger === "new_conversation" ? "new_conversation" : "message_received";
+        const keywords = Array.isArray(parsed.triggerConfig?.keywords)
+          ? parsed.triggerConfig.keywords.map((k: any) => String(k).trim()).filter(Boolean)
+          : [];
+
+        const [created] = await db
+          .insert(automations)
+          .values({
+            channelId,
+            createdBy: userId,
+            name: String(parsed.name || "AI Generated Flow").slice(0, 120),
+            description: String(parsed.description || prompt).slice(0, 400),
+            trigger,
+            triggerConfig: {
+              keywords,
+              matchType: parsed.triggerConfig?.matchType === "all" ? "all" : "any",
+            },
+            status: "inactive",
+            executionCount: 0,
+          })
+          .returning();
+
+        const allowedTypes = new Set(["custom_reply", "user_reply", "time_gap", "mark_as_read"]);
+        const rawSteps = Array.isArray(parsed.steps) ? parsed.steps.slice(0, 8) : [];
+        const safeSteps = rawSteps.filter((s: any) => s && allowedTypes.has(String(s.type)));
+        if (safeSteps.length === 0) {
+          safeSteps.push({
+            type: "custom_reply",
+            label: "Auto Reply",
+            message: "Hi there! Thanks for reaching out. How can we help you today?",
+          });
+        }
+
+        const nodeRows: any[] = [
+          {
+            automationId: created.id,
+            nodeId: "start",
+            type: "start",
+            position: { x: 300, y: 50 },
+            data: { kind: "start", label: "Start" },
+          },
+        ];
+
+        const edgeRows: any[] = [];
+        let prevNodeId = "start";
+        let y = 180;
+
+        safeSteps.forEach((step: any, idx: number) => {
+          const nodeId = `n${idx + 1}`;
+          const type = String(step.type);
+          let data: Record<string, any> = {
+            kind: type,
+            label: String(step.label || type.replace(/_/g, " ")).slice(0, 60),
+          };
+          if (type === "custom_reply") {
+            data.message = String(step.message || "Thanks for messaging us!");
+          } else if (type === "user_reply") {
+            data.question = String(step.question || "How can we assist you?");
+            data.saveAs = String(step.saveAs || `answer_${idx + 1}`)
+              .replace(/[^a-zA-Z0-9_]/g, "_")
+              .toLowerCase();
+          } else if (type === "time_gap") {
+            data.delay = Math.max(1, Math.min(3600, Number(step.delay) || 10));
+          }
+          nodeRows.push({
+            automationId: created.id,
+            nodeId,
+            type,
+            position: { x: 300, y },
+            data,
+          });
+          edgeRows.push({
+            automationId: created.id,
+            sourceNodeId: prevNodeId,
+            targetNodeId: nodeId,
+            animated: true,
+          });
+          prevNodeId = nodeId;
+          y += 140;
+        });
+
+        nodeRows.push({
+          automationId: created.id,
+          nodeId: `end_${created.id.slice(0, 4)}`,
+          type: "end",
+          position: { x: 300, y },
+          data: { kind: "end", label: "End" },
+        });
+        edgeRows.push({
+          automationId: created.id,
+          sourceNodeId: prevNodeId,
+          targetNodeId: `end_${created.id.slice(0, 4)}`,
+          animated: true,
+        });
+
+        await db.insert(automationNodes).values(nodeRows);
+        await db.insert(automationEdges).values(edgeRows);
+
+        return res.status(201).json({
+          success: true,
+          data: created,
+          nodeCount: nodeRows.length,
+        });
+      } catch (err: any) {
+        console.error("[AI Automation Generate] Error:", err?.message || err);
+        return res.status(500).json({
+          success: false,
+          error: err?.message || "Failed to generate automation.",
+        });
+      }
+    }
+  );
 }
