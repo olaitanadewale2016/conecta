@@ -251,11 +251,22 @@ const KNOWN_LONGER_TLDS = new Set([
 
 export function extractPublicEmails(text: string): string[] {
   if (!text) return [];
-  const decoded = text.replace(/\[at\]|\(at\)/gi, "@").replace(/\[dot\]|\(dot\)/gi, ".");
+  let decoded = text;
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {}
+  decoded = decoded
+    .replace(/%20/gi, " ")
+    .replace(/\[at\]|\(at\)/gi, "@")
+    .replace(/\[dot\]|\(dot\)/gi, ".");
   const matches = decoded.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,14}/g) || [];
   const out: string[] = [];
   for (const raw of matches) {
-    const email = raw.toLowerCase().trim().replace(/[.,;:)>\]'"]+$/, "");
+    const email = raw
+      .toLowerCase()
+      .trim()
+      .replace(/^20(?=[a-z])/, "")
+      .replace(/^[.,;:)>\]'"\s]+|[.,;:)>\]'"\s]+$/g, "");
     if (/\.(png|jpg|jpeg|gif|svg|webp|css|js|ico|woff|woff2)$/i.test(email)) continue;
     if (/^(noreply|no-reply|donotreply|mailer-daemon)@/i.test(email)) continue;
     const domain = email.split("@")[1] || "";
@@ -574,7 +585,8 @@ export async function crawlCompanySiteDeep(rawUrl: string): Promise<DeepCrawlRes
 export async function searchGoogleMapsBusinesses(
   query: string,
   location: string,
-  limit = 10
+  limit = 10,
+  page = 1
 ): Promise<{ leads: EnrichedLeadCandidate[]; provider: string | null }> {
   const textQuery = `${query} in ${location}`.trim();
 
@@ -702,7 +714,7 @@ export async function searchGoogleMapsBusinesses(
           "Content-Type": "application/json",
           "X-API-KEY": serperKey,
         },
-        body: JSON.stringify({ q: textQuery }),
+        body: JSON.stringify({ q: textQuery, page: Math.max(1, page) }),
         signal: ctrl.signal,
       }).finally(() => clearTimeout(timer));
 
@@ -1102,9 +1114,10 @@ export async function discoverEnrichedLeads(params: {
 
   const sourcesUsed = new Set<string>();
 
-  // Stage 1: Run Google Maps first, plus Web Search & Public LinkedIn Search in parallel!
+  // Stage 1: Run Google Maps first (auto-paginating past already-fetched leads), plus Web Search & Public LinkedIn Search in parallel!
+  const gmPage = excludedNames.size > 0 ? Math.min(5, Math.floor(excludedNames.size / 8) + 1) : 1;
   const [googleMapsRes, webCompanyHits, linkedinHits] = await Promise.all([
-    searchGoogleMapsBusinesses(coreQuery, location, 10),
+    searchGoogleMapsBusinesses(coreQuery, location, 10, gmPage),
     searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 6),
     searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 6),
   ]);
