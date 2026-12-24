@@ -1036,6 +1036,11 @@ export default function LeadAgent() {
                       roles: "Founder, CEO, Director, HR Manager",
                     },
                     {
+                      label: "Quick Buyers",
+                      query: "Wholesale buyers and distributors looking for suppliers",
+                      roles: "Procurement Manager, Buyer, Owner, Operations Manager",
+                    },
+                    {
                       label: "Investors & VCs",
                       query: "Seed Venture Capital firms investing in startups",
                       roles: "General Partner, Managing Partner, Principal",

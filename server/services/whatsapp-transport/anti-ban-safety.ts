@@ -123,33 +123,26 @@ export function getWarmupLimits(
   let minIntervalMinutes: number;
   let stage: string;
 
-  // Gradually ramp BOTH outbound DM and Status limits on newly linked QR sessions
-  // to avoid triggering WhatsApp's automated anti-spam review.
+  // Respect the user's configured status posting limit and interval directly (no warm-up cap on statuses).
+  const userMaxStatuses = Math.max(1, config.maxDailyStatusPostsPerUser || 18);
+  const userMinInterval = Math.max(1, config.minStatusIntervalMinutes || 15);
+  baseMaxStatuses = userMaxStatuses;
+  minIntervalMinutes = userMinInterval;
+
   if (ageDays < 3) {
     baseMaxMessages = Math.min(8, config.maxDailyMessagesPerSession);
-    baseMaxStatuses = Math.min(4, config.maxDailyStatusPostsPerUser);
-    minIntervalMinutes = Math.max(90, config.minStatusIntervalMinutes || 90);
     stage = `Warm-up Day ${ageDays + 1} (New Session)`;
   } else if (ageDays < 7) {
     baseMaxMessages = Math.min(20, config.maxDailyMessagesPerSession);
-    baseMaxStatuses = Math.min(6, config.maxDailyStatusPostsPerUser);
-    minIntervalMinutes = Math.max(60, config.minStatusIntervalMinutes || 60);
     stage = `Warm-up Day ${ageDays + 1}`;
   } else if (ageDays < 14) {
     baseMaxMessages = Math.min(50, config.maxDailyMessagesPerSession);
-    baseMaxStatuses = Math.min(9, config.maxDailyStatusPostsPerUser);
-    minIntervalMinutes = Math.max(45, config.minStatusIntervalMinutes || 45);
-    minIntervalMinutes = Math.max(30, config.minStatusIntervalMinutes || 30);
     stage = "Warm-up Week 2";
   } else if (ageDays < 30) {
     baseMaxMessages = Math.min(250, config.maxDailyMessagesPerSession);
-    baseMaxStatuses = Math.min(12, config.maxDailyStatusPostsPerUser);
-    minIntervalMinutes = Math.max(30, config.minStatusIntervalMinutes || 30);
     stage = "Warm-up Month 1";
   } else {
     baseMaxMessages = config.maxDailyMessagesPerSession;
-    baseMaxStatuses = config.maxDailyStatusPostsPerUser;
-    minIntervalMinutes = Math.max(30, config.minStatusIntervalMinutes || 30);
     stage = "Mature Session";
   }
 

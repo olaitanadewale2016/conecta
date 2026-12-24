@@ -176,25 +176,8 @@ async function planDailySlots(now: Date): Promise<void> {
         .where(and(eq(statusPosts.seriesId, series.id), eq(statusPosts.slotDate, dateStr)));
 
       const existingIndices = new Set(existingToday.map((r) => r.slotIndex));
-      const warmup = getWarmupLimits(
-        session.firstConnectedAt,
-        settings,
-        session.throttledUntil
-      );
-
-      // Optional organic ±1 daily variance on mature high-volume series (4+/day)
-      let effectivePostsPerDay = series.postsPerDay;
-      if (
-        series.contentConfig?.dailyVarianceEnabled !== false &&
-        series.postsPerDay >= 4 &&
-        warmup.maxStatuses >= 6
-      ) {
-        const dayHash =
-          dateStr.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
-          series.id.charCodeAt(0);
-        const variance = (dayHash % 3) - 1; // -1, 0, or +1 deterministically per day
-        effectivePostsPerDay = Math.max(1, series.postsPerDay + variance);
-      }
+      // Follow the user's series settings directly without warm-up restrictions
+      const effectivePostsPerDay = Math.max(1, Math.min(18, Number(series.postsPerDay || 1)));
 
       const slots = computeDailySlots({
         postsPerDay: effectivePostsPerDay,
@@ -202,8 +185,8 @@ async function planDailySlots(now: Date): Promise<void> {
         windowStart: series.windowStart,
         windowEnd: series.windowEnd,
         fixedTimes: series.fixedTimes,
-        minIntervalMinutes: warmup.minIntervalMinutes,
-        maxAllowed: warmup.maxStatuses,
+        minIntervalMinutes: 1,
+        maxAllowed: 18,
       });
 
       const autoPublish = series.contentConfig?.autoPublish !== false;
@@ -211,24 +194,15 @@ async function planDailySlots(now: Date): Promise<void> {
       for (let i = 0; i < slots.length; i++) {
         if (existingIndices.has(i)) continue;
         const slotTime = slots[i];
-        if (isTimeInQuietHours(slotTime, settings.quietHoursStart, settings.quietHoursEnd)) {
-          continue;
-        }
 
         const baseUtc = localTimeToUtc(dateStr, slotTime, series.timezone);
         // Only generate slots that haven't already passed by more than 10 minutes
         if (baseUtc.getTime() < now.getTime() - 10 * 60 * 1000) continue;
 
-        const scheduledFor = applySchedulingJitter(
-          baseUtc,
-          settings.enableSchedulingJitter,
-          warmup.minIntervalMinutes
-        );
-        // Don't accidentally jitter a slot into the past
         const safeScheduledFor =
-          scheduledFor.getTime() < now.getTime() + 60_000
+          baseUtc.getTime() < now.getTime() + 60_000
             ? new Date(now.getTime() + 90_000)
-            : scheduledFor;
+            : baseUtc;
 
         const generated = await generateStatusForSeries(series, i, slotTime);
 
@@ -466,20 +440,14 @@ export async function populateSeriesQueue(
     session = sess || null;
   }
 
-  const warmup = getWarmupLimits(
-    session?.firstConnectedAt || null,
-    settings,
-    session?.throttledUntil || null
-  );
-
-  // Determine spacing from the series' daily window & postsPerDay, floored by warm-up minimum
+  // Determine spacing directly from the user's series window & postsPerDay (no warm-up restriction)
   const toMin = (hhmm: string) => {
     const [h, m] = String(hhmm || "07:00").split(":").map((n) => parseInt(n, 10));
     return (Number.isFinite(h) ? h : 7) * 60 + (Number.isFinite(m) ? m : 0);
   };
   const windowSpanMin = Math.max(60, toMin(series.windowEnd) - toMin(series.windowStart));
   const seriesGapMin = Math.round(windowSpanMin / Math.max(1, series.postsPerDay || 4));
-  const intervalMin = Math.max(warmup.minIntervalMinutes || 45, Math.min(240, seriesGapMin));
+  const intervalMin = Math.max(5, Math.min(240, seriesGapMin));
 
   // Start after the latest currently queued post for this series, or 10 minutes from now
   const existingQueued = await db

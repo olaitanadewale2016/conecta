@@ -1246,16 +1246,24 @@ export async function discoverEnrichedLeads(params: {
     /\b(invest|investor|investors|angel|venture capital|\bvc\b|seed fund|pre-seed|accelerator|incubator|syndicate|private equity|family office|grant|co-?founder|partner|partnership|strategic partner|joint venture|sponsor|fundraising)\b/i.test(
       `${coreQuery} ${targetRoles}`
     );
+  const isQuickBuyerQuery =
+    !isInvestorOrPartnerQuery &&
+    /\b(buyer|buyers|looking for|need|needs|want to buy|wanted|rfq|tender|procurement|quote|quotes|vendor|vendors|supplier|suppliers|hiring|urgency|urgent|recommend|bulk order|wholesale|distributor|distributors|retailer|reseller|ready to buy|quick buy|client|clients)\b/i.test(
+      `${coreQuery} ${targetRoles}`
+    );
 
   // Stage 1: Run TWO pages of Google Maps (auto-paginating past already-fetched leads), plus Web Search & Public LinkedIn Search in parallel!
   const gmPage = excludedNames.size > 0 ? Math.min(5, Math.floor(excludedNames.size / 15) + 1) : 1;
-  const effectiveRoleTerms =
-    isInvestorOrPartnerQuery && /hr manager|head of hr/i.test(roleTerms)
-      ? `"General Partner" OR "Managing Partner" OR "Principal" OR "Angel Investor" OR "Partnerships"`
+  const effectiveRoleTerms = isInvestorOrPartnerQuery && /hr manager|head of hr/i.test(roleTerms)
+    ? `"General Partner" OR "Managing Partner" OR "Principal" OR "Angel Investor" OR "Partnerships"`
+    : isQuickBuyerQuery && /hr manager|head of hr/i.test(roleTerms)
+      ? `"Procurement" OR "Purchasing" OR "Buyer" OR "Operations Manager" OR "Founder"`
       : roleTerms;
   const webSearchQuery = isInvestorOrPartnerQuery
     ? `${coreQuery} ${location} "apply" OR "pitch" OR "contact" OR "email" OR "invests in" startup`
-    : `${coreQuery} ${location} contact email phone whatsapp`;
+    : isQuickBuyerQuery
+      ? `${coreQuery} ${location} ("looking for" OR "need" OR "request for quote" OR "RFQ" OR "procurement" OR "vendor" OR "bulk order" OR "whatsapp" OR "call")`
+      : `${coreQuery} ${location} contact email phone whatsapp`;
 
   const [googleMapsRes, googleMapsRes2, webCompanyHits, linkedinHits, ecosystemHits] = await Promise.all([
     searchGoogleMapsBusinesses(coreQuery, location, 20, gmPage),
@@ -1267,7 +1275,12 @@ export async function discoverEnrichedLeads(params: {
           `(site:f6s.com OR site:crunchbase.com OR site:angel.co OR site:wellfound.com OR site:linkedin.com/company) ${coreQuery} ${location}`,
           8
         )
-      : Promise.resolve([] as SearchHit[]),
+      : isQuickBuyerQuery
+        ? searchWebLeads(
+            `("looking for" OR "we need" OR "urgent" OR "quote" OR "RFQ" OR "supplier needed") "${coreQuery}" "${location}" (whatsapp OR email OR "@gmail.com" OR "080" OR "081" OR "090" OR "070" OR "+234")`,
+            8
+          )
+        : Promise.resolve([] as SearchHit[]),
   ]);
 
   let directoryLeads = [...googleMapsRes.leads, ...googleMapsRes2.leads];
@@ -1581,7 +1594,21 @@ export async function discoverEnrichedLeads(params: {
     }
   ]
 }`
-                : `You are a B2B market research assistant. List 8 real, established companies matching the query and location WITH their real official website domain so our web crawler can extract their public contact numbers and emails. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
+                : isQuickBuyerQuery
+                  ? `You are a high-intent sales research assistant. List 10 real businesses, procurement departments, wholesalers, distributors, or active buyers most likely to buy the described product or service immediately in the target location, WITH their real official website domain so our web crawler can extract their public phone, WhatsApp, and email contacts. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
+{
+  "companies": [
+    {
+      "company_name": "Real Buyer Company / Distributor Name",
+      "website": "https://companydomain.com",
+      "contact_name": "Public Owner / Procurement / Operations Lead if known else empty",
+      "role_title": "Procurement Manager / Purchasing Lead / Owner / Operations Manager",
+      "industry": "Industry",
+      "notes": "Why they are a strong quick buyer for this product or service"
+    }
+  ]
+}`
+                  : `You are a B2B market research assistant. List 8 real, established companies matching the query and location WITH their real official website domain so our web crawler can extract their public contact numbers and emails. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
 {
   "companies": [
     {
