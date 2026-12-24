@@ -24,6 +24,7 @@ process.on("unhandledRejection", (reason) => {
 });
 
 import express, { type Request, Response, NextFunction } from "express";
+import compression from "compression";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db";
@@ -486,6 +487,8 @@ app.use((_req, res, next) => {
   next();
 });
 
+app.use(compression({ threshold: 1024 }));
+
 
 
 app.get("/api/version", (_req, res) => {
@@ -511,8 +514,8 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: false, limit: '50mb' }));
-app.use("/uploads", express.static("uploads"));
-app.use("/uploads", express.static(path.join(process.cwd(), "public", "uploads")));
+app.use("/uploads", express.static("uploads", { maxAge: "365d", immutable: true }));
+app.use("/uploads", express.static(path.join(process.cwd(), "public", "uploads"), { maxAge: "365d", immutable: true }));
 
 app.use(
   "/widget",
