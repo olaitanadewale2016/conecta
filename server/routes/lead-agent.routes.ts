@@ -29,6 +29,13 @@ function getOwnerId(user: { id: string; role: string; createdBy?: string | null 
   return user.role === "team" && user.createdBy ? user.createdBy : user.id;
 }
 
+function normalizeCompanyName(s: string): string {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/\b(ltd|limited|llc|inc|plc|corp|group|nigeria|company)\b/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
 function slugify(input: string): string {
   return String(input || "")
     .toLowerCase()
@@ -480,9 +487,7 @@ export function registerLeadAgentRoutes(app: Express) {
       const excludeDomains = existingRows.map((r) => getDomainFromUrl(String(r.website || ""))).filter(Boolean);
       const excludePhones = existingRows.map((r) => String(r.phone || "")).filter(Boolean);
 
-      const normalizeName = (s: string) =>
-        s.toLowerCase().replace(/\b(ltd|limited|llc|inc|plc|corp|group|nigeria|company)\b/g, "").replace(/[^a-z0-9]/g, "");
-      const existingNameSet = new Set(excludeCompanies.map(normalizeName).filter(Boolean));
+      const existingNameSet = new Set(excludeCompanies.map(normalizeCompanyName).filter(Boolean));
       const existingDomainSet = new Set(excludeDomains);
       const existingPhoneSet = new Set(
         excludePhones.map((p) => p.replace(/\D/g, "").slice(-10)).filter((p) => p.length >= 8)
@@ -520,7 +525,7 @@ export function registerLeadAgentRoutes(app: Express) {
       const inserted: any[] = [];
       for (const l of discovered) {
         if (!l?.company_name) continue;
-        const nKey = normalizeName(l.company_name);
+        const nKey = normalizeCompanyName(l.company_name);
         const dKey = getDomainFromUrl(l.website || "");
         let bestPhone = l.phone;
 
@@ -1847,7 +1852,7 @@ async function executeAgentCycle(
           if (v.connected) waMap = v.results;
         }
 
-        const existingNameSet = new Set(excludeCompanies.map((n) => normalizeName(n)).filter(Boolean));
+        const existingNameSet = new Set(excludeCompanies.map((n) => normalizeCompanyName(n)).filter(Boolean));
         const existingDomainSet = new Set(excludeDomains.filter(Boolean));
         const existingPhoneSet = new Set(
           excludePhones.map((p) => String(p).replace(/\D/g, "").slice(-10)).filter((p) => p.length >= 8)
@@ -1856,7 +1861,7 @@ async function executeAgentCycle(
 
         for (const l of discovered) {
           if (!l?.company_name) continue;
-          const nKey = normalizeName(l.company_name);
+          const nKey = normalizeCompanyName(l.company_name);
           const dKey = getDomainFromUrl(l.website || "");
           const allPhones: string[] = Array.from(
             new Set([l.phone, ...(l.enrichment_data?.allPhonesFound || [])].filter(Boolean))
