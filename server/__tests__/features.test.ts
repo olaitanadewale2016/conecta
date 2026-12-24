@@ -101,9 +101,9 @@ describe("Bilingual Bible status formatting (English + Yoruba ✝)", () => {
 describe("Baileys anti-ban safety guardrails", () => {
   it("enforces conservative warm-up caps, min spacing, and 48h auto-throttle", () => {
     const day0 = getWarmupLimits(new Date(), DEFAULT_SAFETY_CONFIG);
-    expect(day0.maxStatuses).toBe(12);
-    expect(day0.maxMessages).toBe(15);
-    expect(day0.minIntervalMinutes).toBe(40);
+    expect(day0.maxStatuses).toBe(4);
+    expect(day0.maxMessages).toBe(8);
+    expect(day0.minIntervalMinutes).toBe(90);
 
     const day45 = getWarmupLimits(
       new Date(Date.now() - 45 * 24 * 60 * 60 * 1000),

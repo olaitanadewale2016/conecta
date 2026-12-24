@@ -1025,9 +1025,13 @@ export async function checkBaileysWhatsAppNumbers(
     }
   }
 
-  // Batch check uncached numbers safely (10 at a time)
-  for (let i = 0; i < toCheck.length; i += 10) {
-    const batch = toCheck.slice(i, i + 10);
+  // Anti-ban: cap uncached onWhatsApp lookups per call and throttle small batches (3 at a time) with random jitter
+  const cappedToCheck = toCheck.slice(0, 25);
+  for (let i = 0; i < cappedToCheck.length; i += 3) {
+    if (i > 0) {
+      await sleep(2000 + Math.floor(Math.random() * 2000));
+    }
+    const batch = cappedToCheck.slice(i, i + 3);
     const uniqueDigits = Array.from(new Set(batch.map((b) => b.digits)));
     try {
       const checked = await entry.sock.onWhatsApp(...uniqueDigits);
@@ -1485,7 +1489,7 @@ function buildStatusJidList(entry: ActiveSocket, extraJids?: string[]): string[]
   }
   for (const j of entry.syncedContactJids) {
     jidSet.add(j);
-    if (jidSet.size >= 500) break;
+    if (jidSet.size >= 250) break;
   }
   return Array.from(jidSet);
 }

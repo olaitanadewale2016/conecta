@@ -509,7 +509,8 @@ export function registerLeadAgentRoutes(app: Express) {
         (await storage.getChannelsByUserId(ownerId))[0];
       const candidatePhones = discovered
         .flatMap((l) => [l.phone, ...(Array.isArray(l.enrichment_data?.allPhonesFound) ? l.enrichment_data.allPhonesFound : [])])
-        .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10));
+        .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10))
+        .slice(0, 15);
       let waCheckMap: Record<string, { exists: boolean; normalizedPhone: string }> = {};
       if (channel && candidatePhones.length > 0) {
         try {
@@ -1845,7 +1846,8 @@ async function executeAgentCycle(
 
         const phonesToCheck = discovered
           .flatMap((l) => [l.phone, ...(Array.isArray(l.enrichment_data?.allPhonesFound) ? l.enrichment_data.allPhonesFound : [])])
-          .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10));
+          .filter((p): p is string => Boolean(p && String(p).replace(/\D/g, "").length >= 10))
+          .slice(0, 12);
         let waMap: Record<string, { exists: boolean; normalizedPhone: string }> = {};
         if (channel && agent.auto_verify_whatsapp && phonesToCheck.length > 0) {
           const v = await verifyWhatsAppNumbersForChannel(channel, phonesToCheck);
@@ -1991,11 +1993,15 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
     }
   }
 
-  // 3. Auto-send initial outreach strictly to WhatsApp-verified numbers within daily pacing cap
+  // 3. Auto-send initial outreach strictly to WhatsApp-verified numbers within safe daily pacing cap
   if (channel) {
     const wa = new WhatsAppApiService(channel);
     const delayHours = Number(agent.follow_up_delay_hours || 24);
-    const maxSends = Math.max(1, Math.min(25, Number(agent.max_daily_sends || 15)));
+    const channelAgeDays = (channel as any)?.createdAt
+      ? Math.max(0, Math.floor((Date.now() - new Date((channel as any).createdAt).getTime()) / (1000 * 60 * 60 * 24)))
+      : 0;
+    const safeAgeCap = channelAgeDays < 3 ? 5 : channelAgeDays < 7 ? 10 : 15;
+    const maxSends = Math.max(1, Math.min(safeAgeCap, Number(agent.max_daily_sends || 5)));
 
     const sentTodayRes = await pool.query(
       `SELECT COUNT(*)::int AS cnt FROM b2b_leads
@@ -2014,7 +2020,7 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
              AND COALESCE(phone, '') <> ''
              AND COALESCE(personalized_message, '') <> ''
            ORDER BY created_at ASC LIMIT $3`,
-          [ownerId, agent.id, Math.min(5, remainingDaily)]
+          [ownerId, agent.id, Math.min(3, remainingDaily)]
         )
       ).rows;
 
@@ -2039,7 +2045,8 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
           );
           messagesSent++;
           remainingDaily--;
-          await new Promise((r) => setTimeout(r, 1500));
+          // Human-like randomized delay (20-45s) between cold outreach messages
+          await new Promise((r) => setTimeout(r, 20_000 + Math.floor(Math.random() * 25_000)));
         } catch {}
       }
     }
@@ -2057,7 +2064,7 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
              AND next_follow_up_at <= NOW()
              AND COALESCE(follow_up_message, '') <> ''
            ORDER BY next_follow_up_at ASC LIMIT $3`,
-          [ownerId, agent.id, Math.min(5, remainingDaily)]
+          [ownerId, agent.id, Math.min(3, remainingDaily)]
         )
       ).rows;
 
@@ -2082,7 +2089,9 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
             [String(delayHours * 2), lead.id]
           );
           followUpsSent++;
-          await new Promise((r) => setTimeout(r, 1500));
+          remainingDaily--;
+          // Human-like randomized delay (20-45s) between automated follow-ups
+          await new Promise((r) => setTimeout(r, 20_000 + Math.floor(Math.random() * 25_000)));
         } catch {}
       }
     }

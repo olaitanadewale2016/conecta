@@ -234,11 +234,13 @@ async function planDailySlots(now: Date): Promise<void> {
 
         let verseScheduledFor = safeScheduledFor;
         if (generated.needsChapterDivider && generated.chapterKey) {
+          // Space the "✝ Status Bible" divider 3-5 minutes before verse 1 so WhatsApp doesn't flag back-to-back bursts
+          const dividerGapMs = (180 + Math.floor(Math.random() * 120)) * 1000;
           const dividerTime = new Date(
-            Math.max(now.getTime() + 15_000, safeScheduledFor.getTime() - 60_000)
+            Math.max(now.getTime() + 30_000, safeScheduledFor.getTime() - dividerGapMs)
           );
-          if (verseScheduledFor.getTime() < dividerTime.getTime() + 60_000) {
-            verseScheduledFor = new Date(dividerTime.getTime() + 60_000);
+          if (verseScheduledFor.getTime() < dividerTime.getTime() + dividerGapMs) {
+            verseScheduledFor = new Date(dividerTime.getTime() + dividerGapMs);
           }
 
           await db.insert(statusPosts).values({
