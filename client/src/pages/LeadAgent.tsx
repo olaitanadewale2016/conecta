@@ -1192,7 +1192,29 @@ export default function LeadAgent() {
                                 <Phone className="w-3 h-3 text-muted-foreground shrink-0" />
                                 {lead.phone ? (
                                   <>
-                                    <span className="font-medium">{lead.phone}</span>
+                                    {lead.whatsapp_status === "not_on_whatsapp" ? (
+                                      <span className="font-medium text-muted-foreground">{lead.phone}</span>
+                                    ) : (
+                                      <a
+                                        href={(() => {
+                                          let digits = String(lead.phone || "").replace(/\D/g, "");
+                                          if (/^0[789][01]\d{8}$/.test(digits)) {
+                                            digits = `234${digits.slice(1)}`;
+                                          }
+                                          const text = lead.personalized_message
+                                            ? `?text=${encodeURIComponent(String(lead.personalized_message))}`
+                                            : "";
+                                          return `https://wa.me/${digits}${text}`;
+                                        })()}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-medium text-emerald-700 hover:underline inline-flex items-center gap-1"
+                                        title="Open directly in WhatsApp"
+                                      >
+                                        {lead.phone}
+                                        <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                      </a>
+                                    )}
                                     {lead.whatsapp_status === "verified" ? (
                                       <Badge variant="outline" className="text-[9px] text-emerald-700 border-emerald-300 bg-emerald-50 px-1.5 py-0">
                                         On WhatsApp
