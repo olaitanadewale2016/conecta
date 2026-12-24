@@ -1506,7 +1506,7 @@ export async function sendBaileysTextStatus(
 
       const options: Record<string, any> = {
         backgroundColor: payload.backgroundColor || "#075E54",
-        font: typeof payload.font === "number" ? payload.font : 1,
+        font: 1,
         broadcast: true,
         statusJidList,
       };

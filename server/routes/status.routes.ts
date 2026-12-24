@@ -517,7 +517,7 @@ export function registerStatusRoutes(app: Express) {
             backgroundColors: Array.isArray(b.contentConfig?.backgroundColors)
               ? b.contentConfig.backgroundColors
               : undefined,
-            fontStyle: Number(b.contentConfig?.fontStyle ?? 1),
+            fontStyle: 1,
             autoPublish: b.contentConfig?.autoPublish !== false,
           },
         })
@@ -720,7 +720,7 @@ export function registerStatusRoutes(app: Express) {
           mediaType: b.mediaType || "text",
           mediaUrl: b.mediaUrl || null,
           backgroundColor: b.backgroundColor || "#075E54",
-          fontStyle: Number(b.fontStyle ?? 1),
+          fontStyle: 1,
           scheduledFor,
           status: initialStatus,
         })
@@ -758,7 +758,7 @@ export function registerStatusRoutes(app: Express) {
                 {
                   text: post.contentText,
                   backgroundColor: post.backgroundColor || "#075E54",
-                  font: post.fontStyle ?? 1,
+                  font: 1,
                 },
                 { skipSpacing: true }
               );
@@ -820,7 +820,7 @@ export function registerStatusRoutes(app: Express) {
               {
                 text: post.contentText,
                 backgroundColor: post.backgroundColor || "#075E54",
-                font: post.fontStyle ?? 1,
+                font: 1,
               },
               { skipSpacing: true }
             );

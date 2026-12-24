@@ -368,7 +368,7 @@ async function dispatchDueStatuses(now: Date): Promise<void> {
         : await dispatchTextStatus(post.sessionId, post.userId, {
             text: post.contentText,
             backgroundColor: post.backgroundColor || "#075E54",
-            font: post.fontStyle ?? 1,
+            font: 1,
           });
 
     if (res.success) {

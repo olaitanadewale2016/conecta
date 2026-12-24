@@ -259,11 +259,8 @@ export async function generateStatusForSeries(
     colorSeed,
     lastBgRow?.backgroundColor
   );
-  const fontStyle = naturalMix
-    ? ((Math.abs(colorSeed) % 3) + 1)
-    : typeof cfg.fontStyle === "number"
-      ? cfg.fontStyle
-      : 1;
+  // Always use WhatsApp's clean, legible sans-serif font (1) — never rotate fonts.
+  const fontStyle = 1;
   const effectiveHeader = naturalMix
     ? getTimeOfDayHeaderLabel(slotTime, cfg.headerLabel, slotIndex)
     : cfg.headerLabel || "Daily Word";
