@@ -92,6 +92,9 @@ export default function StatusStudio() {
   const [seriesDialogOpen, setSeriesDialogOpen] = useState(false);
   const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
   const [previewModal, setPreviewModal] = useState<{ title: string; text: string; bg: string } | null>(null);
+  const [populateCount, setPopulateCount] = useState("4");
+  const [editingTimePostId, setEditingTimePostId] = useState<string | null>(null);
+  const [editingTimeValue, setEditingTimeValue] = useState("");
 
   // Composer state
   const [contentText, setContentText] = useState("");
@@ -239,7 +242,13 @@ export default function StatusStudio() {
     refetchInterval: 20000,
   });
   const posts: any[] = postsRes?.data || [];
-  const queuedPosts = posts.filter((p) => p.status === "scheduled" || p.status === "draft" || p.status === "posting");
+  const queuedPosts = posts
+    .filter((p) => p.status === "scheduled" || p.status === "draft" || p.status === "posting")
+    .sort((a, b) => {
+      const ta = a.scheduledFor ? new Date(a.scheduledFor).getTime() : Number.MAX_SAFE_INTEGER;
+      const tb = b.scheduledFor ? new Date(b.scheduledFor).getTime() : Number.MAX_SAFE_INTEGER;
+      return ta - tb;
+    });
   const historyPosts = posts.filter((p) => p.status === "posted" || p.status === "failed" || p.status === "cancelled");
 
   // Auto-close QR dialog once connected
@@ -488,6 +497,56 @@ export default function StatusStudio() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/status/posts"] }),
   });
+
+  const populateQueueMutation = useMutation({
+    mutationFn: async ({ seriesId, count }: { seriesId: string; count: number }) => {
+      const res = await apiRequest("POST", `/api/status/series/${seriesId}/populate-queue`, { count });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to populate queue");
+      return json;
+    },
+    onSuccess: (json) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/status/posts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/status/series"] });
+      toast({
+        title: "Queue populated",
+        description: `Added ${json?.count || 0} upcoming status post(s) with scheduled times.`,
+      });
+      setActiveTab("queue");
+    },
+    onError: (err: any) => {
+      toast({ title: "Could not populate queue", description: err?.message, variant: "destructive" });
+    },
+  });
+
+  const reschedulePostMutation = useMutation({
+    mutationFn: async ({ postId, scheduledFor }: { postId: string; scheduledFor: string }) => {
+      const res = await apiRequest("PUT", `/api/status/posts/${postId}`, {
+        scheduledFor: new Date(scheduledFor).toISOString(),
+        status: "scheduled",
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to update time");
+      return json;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/status/posts"] });
+      setEditingTimePostId(null);
+      setEditingTimeValue("");
+      toast({ title: "Time updated", description: "Scheduled time saved." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Failed", description: err?.message, variant: "destructive" });
+    },
+  });
+
+  const toDateTimeLocalValue = (iso?: string | null) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   const isCloudApiMode = engineSettings?.activeProvider === "cloud_api";
 
@@ -877,7 +936,25 @@ export default function StatusStudio() {
                             </div>
                           );
                         })()}
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t">
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={populateQueueMutation.isPending}
+                          onClick={() =>
+                            populateQueueMutation.mutate({
+                              seriesId: s.id,
+                              count: Number(populateCount) || 4,
+                            })
+                          }
+                        >
+                          {populateQueueMutation.isPending ? (
+                            <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                          ) : (
+                            <Calendar className="w-3.5 h-3.5 mr-1.5" />
+                          )}
+                          Fill Queue
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -911,51 +988,149 @@ export default function StatusStudio() {
 
           {/* ─── TAB 3: QUEUE ─── */}
           <TabsContent value="queue" className="space-y-3">
+            {seriesList.length > 0 && (
+              <Card>
+                <CardContent className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold">Populate Upcoming Queue</p>
+                    <p className="text-xs text-muted-foreground">
+                      Generate the next few verses now to preview their exact colors and edit posting times.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Select value={populateCount} onValueChange={setPopulateCount}>
+                      <SelectTrigger className="h-9 w-[110px] text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="3">Next 3</SelectItem>
+                        <SelectItem value="4">Next 4</SelectItem>
+                        <SelectItem value="6">Next 6</SelectItem>
+                        <SelectItem value="8">Next 8</SelectItem>
+                        <SelectItem value="12">Next 12</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size="sm"
+                      disabled={populateQueueMutation.isPending}
+                      onClick={() => {
+                        const targetSeries = seriesList.find((s) => s.isActive) || seriesList[0];
+                        if (!targetSeries) return;
+                        populateQueueMutation.mutate({
+                          seriesId: targetSeries.id,
+                          count: Number(populateCount) || 4,
+                        });
+                      }}
+                    >
+                      {populateQueueMutation.isPending ? (
+                        <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                      )}
+                      Fill Queue
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             {queuedPosts.length === 0 ? (
               <Card>
                 <CardContent className="p-8 text-center text-sm text-muted-foreground">
-                  No scheduled or draft statuses in your queue.
+                  No scheduled or draft statuses in your queue. Click <strong>Fill Queue</strong> above to preview upcoming verses and times.
                 </CardContent>
               </Card>
             ) : (
-              queuedPosts.map((p) => (
-                <Card key={p.id}>
-                  <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={p.status === "scheduled" ? "default" : "secondary"}>
-                          {p.status}
-                        </Badge>
-                        {p.referenceKey && <Badge variant="outline">{p.referenceKey}</Badge>}
-                        {p.scheduledFor && (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            {new Date(p.scheduledFor).toLocaleString()}
-                          </span>
+              queuedPosts.map((p) => {
+                const isEditingTime = editingTimePostId === p.id;
+                return (
+                  <Card key={p.id}>
+                    <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="inline-block w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: p.backgroundColor || "#075E54" }}
+                            title={`Status color: ${p.backgroundColor || "#075E54"}`}
+                          />
+                          <Badge variant={p.status === "scheduled" ? "default" : "secondary"}>
+                            {p.status}
+                          </Badge>
+                          {p.referenceKey && <Badge variant="outline">{p.referenceKey}</Badge>}
+                          {p.scheduledFor && !isEditingTime && (
+                            <span className="text-xs text-muted-foreground flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {new Date(p.scheduledFor).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                        {isEditingTime && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <Input
+                              type="datetime-local"
+                              value={editingTimeValue}
+                              onChange={(e) => setEditingTimeValue(e.target.value)}
+                              className="h-8 w-auto text-xs"
+                            />
+                            <Button
+                              size="sm"
+                              className="h-8 text-xs"
+                              disabled={!editingTimeValue || reschedulePostMutation.isPending}
+                              onClick={() =>
+                                reschedulePostMutation.mutate({
+                                  postId: p.id,
+                                  scheduledFor: editingTimeValue,
+                                })
+                              }
+                            >
+                              Save Time
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 text-xs"
+                              onClick={() => {
+                                setEditingTimePostId(null);
+                                setEditingTimeValue("");
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
                         )}
+                        <p className="text-sm whitespace-pre-wrap line-clamp-4">{p.contentText}</p>
                       </div>
-                      <p className="text-sm whitespace-pre-wrap line-clamp-4">{p.contentText}</p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => publishNowMutation.mutate(p.id)}
-                      >
-                        <Send className="w-3.5 h-3.5 mr-1.5" /> Post Now
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive"
-                        onClick={() => deletePostMutation.mutate(p.id)}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingTimePostId(p.id);
+                            setEditingTimeValue(toDateTimeLocalValue(p.scheduledFor));
+                          }}
+                        >
+                          <Clock className="w-3.5 h-3.5 mr-1.5" /> Edit Time
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => publishNowMutation.mutate(p.id)}
+                        >
+                          <Send className="w-3.5 h-3.5 mr-1.5" /> Post Now
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={() => deletePostMutation.mutate(p.id)}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })
             )}
           </TabsContent>
 

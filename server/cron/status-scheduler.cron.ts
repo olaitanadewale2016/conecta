@@ -434,3 +434,166 @@ export function startStatusSchedulerCron(): void {
   });
   console.log("✅ Automated WhatsApp Status scheduler cron started");
 }
+
+/**
+ * Manually populates the next `count` upcoming statuses/verses for a series so
+ * the user can inspect exact posting times and alter them before they publish.
+ */
+export async function populateSeriesQueue(
+  seriesId: string,
+  userId: string,
+  count = 4
+): Promise<{ created: any[]; count: number }> {
+  const safeCount = Math.max(1, Math.min(12, Math.floor(Number(count) || 4)));
+  const [series] = await db
+    .select()
+    .from(statusSeries)
+    .where(and(eq(statusSeries.id, seriesId), eq(statusSeries.userId, userId)))
+    .limit(1);
+
+  if (!series) {
+    throw new Error("Series not found");
+  }
+
+  const settings = await getStatusProviderSettings();
+  let session: any = null;
+  if (series.sessionId) {
+    const [sess] = await db
+      .select()
+      .from(whatsappSessions)
+      .where(eq(whatsappSessions.id, series.sessionId))
+      .limit(1);
+    session = sess || null;
+  }
+
+  const warmup = getWarmupLimits(
+    session?.firstConnectedAt || null,
+    settings,
+    session?.throttledUntil || null
+  );
+
+  // Determine spacing from the series' daily window & postsPerDay, floored by warm-up minimum
+  const toMin = (hhmm: string) => {
+    const [h, m] = String(hhmm || "07:00").split(":").map((n) => parseInt(n, 10));
+    return (Number.isFinite(h) ? h : 7) * 60 + (Number.isFinite(m) ? m : 0);
+  };
+  const windowSpanMin = Math.max(60, toMin(series.windowEnd) - toMin(series.windowStart));
+  const seriesGapMin = Math.round(windowSpanMin / Math.max(1, series.postsPerDay || 4));
+  const intervalMin = Math.max(warmup.minIntervalMinutes || 45, Math.min(240, seriesGapMin));
+
+  // Start after the latest currently queued post for this series, or 10 minutes from now
+  const existingQueued = await db
+    .select({ scheduledFor: statusPosts.scheduledFor, slotIndex: statusPosts.slotIndex })
+    .from(statusPosts)
+    .where(and(eq(statusPosts.seriesId, series.id), eq(statusPosts.status, "scheduled")))
+    .orderBy(asc(statusPosts.scheduledFor));
+
+  const now = new Date();
+  let nextBaseMs = now.getTime() + 10 * 60 * 1000;
+  let maxSlotIdx = -1;
+  for (const row of existingQueued) {
+    if (row.scheduledFor) {
+      const t = new Date(row.scheduledFor).getTime();
+      if (t + intervalMin * 60_000 > nextBaseMs) {
+        nextBaseMs = t + intervalMin * 60_000;
+      }
+    }
+    if (typeof row.slotIndex === "number" && row.slotIndex > maxSlotIdx) {
+      maxSlotIdx = row.slotIndex;
+    }
+  }
+
+  const autoPublish = series.contentConfig?.autoPublish !== false;
+  const created: any[] = [];
+
+  for (let i = 0; i < safeCount; i++) {
+    const slotIdx = maxSlotIdx + 1 + i;
+    const baseUtc = new Date(nextBaseMs + i * intervalMin * 60_000);
+    const localParts = getLocalDateParts(baseUtc, series.timezone);
+    const generated = await generateStatusForSeries(series, slotIdx, localParts.hhmm);
+
+    let verseScheduledFor = baseUtc;
+    if (generated.needsChapterDivider && generated.chapterKey) {
+      const dividerGapMs = (180 + Math.floor(Math.random() * 120)) * 1000;
+      const dividerTime = new Date(Math.max(now.getTime() + 30_000, verseScheduledFor.getTime() - dividerGapMs));
+      if (verseScheduledFor.getTime() < dividerTime.getTime() + dividerGapMs) {
+        verseScheduledFor = new Date(dividerTime.getTime() + dividerGapMs);
+      }
+
+      const [dividerRow] = await db
+        .insert(statusPosts)
+        .values({
+          userId: series.userId,
+          sessionId: series.sessionId,
+          seriesId: series.id,
+          source: "ai_series",
+          contentText: CHAPTER_DIVIDER_TEXT,
+          referenceKey: `CHAPTER_INTRO:${generated.chapterKey}`,
+          contentHash: computeContentHash(`${CHAPTER_DIVIDER_TEXT}:${generated.chapterKey}`),
+          mediaType: "text",
+          backgroundColor: generated.chapterColor || generated.backgroundColor,
+          fontStyle: generated.fontStyle,
+          scheduledFor: dividerTime,
+          status: autoPublish ? "scheduled" : "draft",
+          slotDate: localParts.dateStr,
+          slotIndex: -(slotIdx + 1),
+        })
+        .returning();
+      if (dividerRow) created.push(dividerRow);
+    }
+
+    const [postRow] = await db
+      .insert(statusPosts)
+      .values({
+        userId: series.userId,
+        sessionId: series.sessionId,
+        seriesId: series.id,
+        source: "ai_series",
+        contentText: generated.text,
+        referenceKey: generated.referenceKey,
+        contentHash: generated.contentHash,
+        mediaType: "text",
+        backgroundColor: generated.backgroundColor,
+        fontStyle: generated.fontStyle,
+        scheduledFor: verseScheduledFor,
+        status: autoPublish ? "scheduled" : "draft",
+        slotDate: localParts.dateStr,
+        slotIndex: slotIdx,
+      })
+      .returning();
+    if (postRow) created.push(postRow);
+
+    const updatedConfig = {
+      ...(series.contentConfig || {}),
+      ...(generated.nextCursor
+        ? {
+            currentPosition: {
+              book: generated.nextCursor.book,
+              chapter: generated.nextCursor.chapter,
+              verse: generated.nextCursor.verse,
+            },
+          }
+        : {}),
+      ...(generated.chapterKey ? { chapterKey: generated.chapterKey } : {}),
+      ...(generated.chapterColor ? { chapterColor: generated.chapterColor } : {}),
+      ...(generated.needsChapterDivider && generated.chapterKey
+        ? { lastDividerChapterKey: generated.chapterKey }
+        : {}),
+    };
+
+    series.contentConfig = updatedConfig;
+    series.lastGeneratedRef = generated.referenceKey || series.lastGeneratedRef;
+
+    await db
+      .update(statusSeries)
+      .set({
+        contentConfig: updatedConfig,
+        lastGeneratedRef: generated.referenceKey || series.lastGeneratedRef,
+        lastRunAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(statusSeries.id, series.id));
+  }
+
+  return { created, count: created.length };
+}

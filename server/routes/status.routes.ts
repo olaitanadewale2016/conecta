@@ -631,6 +631,23 @@ export function registerStatusRoutes(app: Express) {
     }
   });
 
+  app.post("/api/status/series/:id/populate-queue", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const user = getUser(req);
+      if (!user) return res.status(401).json({ error: "Authentication required" });
+      const count = Math.max(1, Math.min(12, Number(req.body?.count || 4)));
+      const { populateSeriesQueue } = await import("../cron/status-scheduler.cron");
+      const result = await populateSeriesQueue(req.params.id, user.id, count);
+      return res.status(201).json({
+        success: true,
+        count: result.count,
+        data: result.created,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ success: false, error: err?.message || "Failed to populate queue" });
+    }
+  });
+
   // ═══════════════════════════════════════════════════
   // MANUAL / SCHEDULED / AI POSTS, QUEUE & HISTORY
   // ═══════════════════════════════════════════════════
