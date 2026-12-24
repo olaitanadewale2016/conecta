@@ -214,7 +214,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [transactionId, setTransactionId] = useState<string>("");
   const [gatewaySubscriptionId, setGatewaySubscriptionId] = useState<string>("");
 
-  const { currency, currencySymbol } = useAuth();
+  const { user, currency, currencySymbol } = useAuth();
   const baseCurrency = (propCurrency || currency || DEFAULT_CURRENCY).toUpperCase();
   const [, setLocation] = useLocation();
 
@@ -465,6 +465,114 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
+  const initiatePaystackPayment = async (
+    paymentData: PaymentInitiationData
+  ) => {
+    const fallbackRedirect = () => {
+      if (paymentData.authorizationUrl) {
+        window.location.href = paymentData.authorizationUrl;
+        return true;
+      }
+      return false;
+    };
+
+    if (!paymentData.publicKey || !paymentData.reference) {
+      if (!fallbackRedirect()) {
+        throw new Error(
+          "Missing Paystack authorization URL. Please ensure Paystack keys are configured."
+        );
+      }
+      return;
+    }
+
+    try {
+      if (!(window as any).PaystackPop) {
+        const script = document.createElement("script");
+        script.src = "https://js.paystack.co/v1/inline.js";
+        script.async = true;
+        document.body.appendChild(script);
+        await new Promise((resolve, reject) => {
+          script.onload = resolve;
+          script.onerror = reject;
+        });
+      }
+
+      const PaystackPop = (window as any).PaystackPop;
+      if (!PaystackPop || typeof PaystackPop.setup !== "function") {
+        if (!fallbackRedirect()) {
+          throw new Error("Paystack modal failed to initialize.");
+        }
+        return;
+      }
+
+      const handler = PaystackPop.setup({
+        key: paymentData.publicKey,
+        email: user?.email || "customer@conecta.app",
+        amount: Math.round(Number(paymentData.amount ?? total) * 100),
+        currency: (paymentData.currency || finalCurrency || "NGN").toUpperCase(),
+        ref: paymentData.reference,
+        callback: (response: { reference?: string }) => {
+          (async () => {
+            try {
+              const verifyRes = await apiRequest(
+                "POST",
+                "/api/payment/verify/paystack",
+                {
+                  reference: response?.reference || paymentData.reference,
+                  transactionId: paymentData.transactionId,
+                }
+              );
+              const verifyData = await verifyRes.json();
+              if (verifyData.success) {
+                toast({
+                  title: "Subscription Active!",
+                  description: `Welcome to ${plan.name} plan. Your subscription is now active.`,
+                });
+                setLocation(
+                  `/payment/success?provider=paystack&transactionId=${encodeURIComponent(
+                    paymentData.transactionId
+                  )}&reference=${encodeURIComponent(
+                    response?.reference || paymentData.reference || ""
+                  )}`
+                );
+              } else {
+                throw new Error(
+                  verifyData.message || "Payment verification failed"
+                );
+              }
+            } catch (err: any) {
+              toast({
+                title: "Payment Verification Failed",
+                description: err?.message || "Please contact support",
+                variant: "destructive",
+              });
+              setLoading(false);
+            }
+          })();
+        },
+        onClose: () => {
+          setLoading(false);
+          toast({
+            title: "Payment Cancelled",
+            description: "You cancelled the Paystack payment.",
+            variant: "destructive",
+          });
+        },
+      });
+
+      handler.openIframe();
+    } catch {
+      if (!fallbackRedirect()) {
+        setLoading(false);
+        toast({
+          title: "Payment Failed",
+          description: "Failed to open Paystack modal. Please try again.",
+          variant: "destructive",
+        });
+      }
+    }
+  };
+
   const handlePayment = async () => {
     if (!selectedProvider) {
       toast({
@@ -533,10 +641,8 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
         }
         window.location.href = data.data.approvalUrl;
       } else if (provider === "paystack") {
-        if (!data.data.authorizationUrl) {
-          throw new Error("Missing Paystack authorization URL. Please ensure the plan is synced to Paystack.");
-        }
-        window.location.href = data.data.authorizationUrl;
+        onOpenChange(false);
+        await initiatePaystackPayment(data.data);
       } else if (provider === "mercadopago") {
         if (!data.data.initPoint) {
           throw new Error("Missing Mercado Pago checkout URL. Please ensure the plan is synced to Mercado Pago.");
