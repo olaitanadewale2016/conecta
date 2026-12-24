@@ -1931,8 +1931,10 @@ async function executeAgentCycle(
     }
   }
 
-  // 2. Prepare personalized messages + follow-ups on the team member's behalf
-  const aiConfig = await getActiveAISettingsForChannel(null);
+  // 2. Only draft AI messages during agent cycle when auto-send / auto-follow-up is explicitly enabled.
+  // Otherwise, messages are generated strictly on-demand when the user clicks "Write Message".
+  const shouldAutoDraft = Boolean(agent.auto_send_outreach || agent.auto_follow_up);
+  const aiConfig = shouldAutoDraft ? await getActiveAISettingsForChannel(null) : null;
   const effectiveSender =
     String(agent.sender_name || profile.sender_name || "").trim() ||
     (await getUserFullName(agent.created_by_user_id || ownerId)) ||
@@ -1942,7 +1944,7 @@ async function executeAgentCycle(
       ? profile.business_name.trim()
       : "";
 
-  if (aiConfig?.apiKey) {
+  if (shouldAutoDraft && aiConfig?.apiKey) {
     const needCopy = (
       await pool.query(
         `SELECT * FROM b2b_leads

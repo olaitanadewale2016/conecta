@@ -1243,16 +1243,18 @@ export async function discoverEnrichedLeads(params: {
 
   const sourcesUsed = new Set<string>();
 
-  // Stage 1: Run Google Maps first (auto-paginating past already-fetched leads), plus Web Search & Public LinkedIn Search in parallel!
-  const gmPage = excludedNames.size > 0 ? Math.min(5, Math.floor(excludedNames.size / 8) + 1) : 1;
-  const [googleMapsRes, webCompanyHits, linkedinHits] = await Promise.all([
-    searchGoogleMapsBusinesses(coreQuery, location, 10, gmPage),
-    searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 6),
-    searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 6),
+  // Stage 1: Run TWO pages of Google Maps (auto-paginating past already-fetched leads), plus Web Search & Public LinkedIn Search in parallel!
+  const gmPage = excludedNames.size > 0 ? Math.min(5, Math.floor(excludedNames.size / 15) + 1) : 1;
+  const [googleMapsRes, googleMapsRes2, webCompanyHits, linkedinHits] = await Promise.all([
+    searchGoogleMapsBusinesses(coreQuery, location, 20, gmPage),
+    searchGoogleMapsBusinesses(coreQuery, location, 20, gmPage + 1),
+    searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 10),
+    searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 10),
   ]);
 
-  let directoryLeads = googleMapsRes.leads;
+  let directoryLeads = [...googleMapsRes.leads, ...googleMapsRes2.leads];
   if (googleMapsRes.provider) sourcesUsed.add(googleMapsRes.provider);
+  if (googleMapsRes2.provider) sourcesUsed.add(googleMapsRes2.provider);
 
   // Automatic OpenStreetMap fallback if Google Maps isn't configured or returned < 3 leads
   if (directoryLeads.length < 3) {
@@ -1643,7 +1645,7 @@ export async function discoverEnrichedLeads(params: {
 
   if (finalLeads.length > 0) {
     return {
-      leads: finalLeads.slice(0, 12),
+      leads: finalLeads.slice(0, 25),
       mode: Array.from(sourcesUsed).join("+") || status.mode,
       sourcesUsed: Array.from(sourcesUsed),
     };
