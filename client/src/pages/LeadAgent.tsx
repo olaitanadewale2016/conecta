@@ -412,6 +412,37 @@ export default function LeadAgent() {
       toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const handleExportLeads = async (format: "csv" | "xlsx") => {
+    try {
+      const res = await fetch(`/api/lead-agent/leads/export?format=${format}`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || "Export failed");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = format === "xlsx" ? "conecta-b2b-leads.xlsx" : "conecta-b2b-leads.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({
+        title: format === "xlsx" ? "Excel exported" : "CSV exported",
+        description: `Downloaded conecta-b2b-leads.${format}`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Export failed",
+        description: err?.message || "Could not export leads",
+        variant: "destructive",
+      });
+    }
+  };
+
   const openLeadChatMutation = useMutation({
     mutationFn: async (lead: any) => {
       const res = await apiRequest("POST", "/api/conversations/start", {
@@ -1092,7 +1123,7 @@ export default function LeadAgent() {
                       size="sm"
                       variant="outline"
                       disabled={leads.length === 0}
-                      onClick={() => window.open("/api/lead-agent/leads/export?format=csv", "_blank")}
+                      onClick={() => void handleExportLeads("csv")}
                       className="h-7 text-xs gap-1"
                     >
                       <Download className="w-3 h-3" /> CSV
@@ -1101,7 +1132,7 @@ export default function LeadAgent() {
                       size="sm"
                       variant="outline"
                       disabled={leads.length === 0}
-                      onClick={() => window.open("/api/lead-agent/leads/export?format=xlsx", "_blank")}
+                      onClick={() => void handleExportLeads("xlsx")}
                       className="h-7 text-xs gap-1"
                     >
                       <FileSpreadsheet className="w-3 h-3" /> Excel
