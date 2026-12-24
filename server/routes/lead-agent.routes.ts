@@ -142,6 +142,7 @@ async function ensureLeadAgentTables() {
     ALTER TABLE ai_lead_agents ADD COLUMN IF NOT EXISTS created_by_user_id VARCHAR;
     ALTER TABLE ai_lead_agents ADD COLUMN IF NOT EXISTS sender_name TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS agent_id INTEGER;
+    ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS outreach_reason TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS linkedin_url TEXT DEFAULT '';
     ALTER TABLE b2b_leads ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT '';
@@ -513,6 +514,9 @@ export function registerLeadAgentRoutes(app: Express) {
       }
 
       const agentId = req.body?.agentId ? parseInt(req.body.agentId, 10) : null;
+      const outreachReason = String(
+        req.body?.outreachReason || query || icp?.summary || ""
+      ).trim();
       const inserted: any[] = [];
       for (const l of discovered) {
         if (!l?.company_name) continue;
@@ -542,15 +546,16 @@ export function registerLeadAgentRoutes(app: Express) {
 
         const r = await pool.query(
           `INSERT INTO b2b_leads (
-             user_id, agent_id, company_name, contact_name, role_title, industry, location,
+             user_id, agent_id, outreach_reason, company_name, contact_name, role_title, industry, location,
              phone, email, email_verified, whatsapp_status, whatsapp_checked_at,
              website, linkedin_url, avatar_url, source_url, score, status, notes, source, enrichment_data
            )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'new',$18,$19,$20::jsonb)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'new',$19,$20,$21::jsonb)
            RETURNING *`,
           [
             ownerId,
             agentId,
+            outreachReason,
             l.company_name,
             l.contact_name,
             l.role_title,
@@ -1151,8 +1156,25 @@ export function registerLeadAgentRoutes(app: Express) {
       if (!lead) return res.status(404).json({ success: false, error: "Lead not found" });
 
       const profile = await getOrCreateProfile(ownerId, user.firstName || "call");
+      const linkedAgent = lead.agent_id
+        ? (
+            await pool.query(
+              `SELECT * FROM ai_lead_agents WHERE id = $1 AND user_id = $2 LIMIT 1`,
+              [lead.agent_id, ownerId]
+            )
+          ).rows[0] || null
+        : null;
+
+      const customReason = String(req.body?.customReason || "").trim();
+      const promoReason =
+        customReason ||
+        String(lead.outreach_reason || "").trim() ||
+        String(linkedAgent?.goal_prompt || "").trim() ||
+        String(profile.instructions || "").trim();
+      const tone = String(req.body?.tone || linkedAgent?.message_tone || "consultative").trim();
+
       const senderName =
-        String(req.body?.senderName || profile.sender_name || "").trim() ||
+        String(req.body?.senderName || linkedAgent?.sender_name || profile.sender_name || "").trim() ||
         (await getUserFullName(user.id, user as any)) ||
         "our team";
       const companyName =
@@ -1170,22 +1192,24 @@ export function registerLeadAgentRoutes(app: Express) {
         [
           {
             role: "system",
-            content: `Write concise, warm, non-spammy B2B WhatsApp outreach messages ON BEHALF OF the team member below.
+            content: `Write concise, warm, non-spammy B2B WhatsApp outreach messages ON BEHALF OF the team member below with a "${tone}" tone.
 CRITICAL RULES:
 - Write in FIRST PERSON as the team member (${senderName}${profile.sender_title ? `, ${profile.sender_title}` : ""}).
 - Introduce yourself naturally by name${companyName ? ` and state the company you work for ("I'm ${senderName} from ${companyName}")` : ` (Company is optional/not set — do NOT invent any company name, just speak as "${senderName}")`}.
+- Understand and directly reflect the EXACT promo / reason why this lead was generated. Tailor the pitch, benefit, and call-to-action specifically to that promo/reason.
 - Mention the prospect's company/role, deliver clear value, and invite a quick call using the exact booking link.
 Return ONLY valid JSON:
 {
-  "personalized_message": "First WhatsApp message (under 70 words) speaking as ${senderName}${companyName ? ` from ${companyName}` : ""}, including the booking link.",
-  "follow_up_message": "Short polite follow-up message (under 45 words) sent later as ${senderName} nudging for a quick call with the booking link."
+  "personalized_message": "First WhatsApp message (under 75 words) speaking as ${senderName}${companyName ? ` from ${companyName}` : ""}, tailored to the promo/reason, including the booking link.",
+  "follow_up_message": "Short polite follow-up message (under 45 words) sent later as ${senderName} referencing the same promo/reason and nudging for a quick call with the booking link."
 }`,
           },
           {
             role: "user",
             content: `Sender Name: ${senderName}${profile.sender_title ? ` (${profile.sender_title})` : ""}
 Sender Company: ${companyName || "(not specified — do not mention a company name)"}
-Offer / Context: ${profile.icp_summary?.summary || profile.instructions || "B2B solutions"}
+Promo / Reason This Lead Was Generated: ${promoReason || "General B2B outreach"}
+Offer / Business Context: ${profile.icp_summary?.summary || profile.instructions || "B2B solutions"}
 Booking Link (MUST include): ${bookingUrl}
 Target Lead: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Team Lead"}) at ${lead.company_name} (${lead.industry || "Business"}, ${lead.location || ""})
 Notes: ${lead.notes || ""}`,
@@ -1199,12 +1223,16 @@ Notes: ${lead.notes || ""}`,
 
       const updated = await pool.query(
         `UPDATE b2b_leads
-         SET personalized_message = $1, follow_up_message = $2, updated_at = NOW()
-         WHERE id = $3 AND user_id = $4
+         SET personalized_message = $1,
+             follow_up_message = $2,
+             outreach_reason = CASE WHEN $3 <> '' THEN $3 ELSE outreach_reason END,
+             updated_at = NOW()
+         WHERE id = $4 AND user_id = $5
          RETURNING *`,
         [
           String(parsed.personalized_message || "").trim(),
           String(parsed.follow_up_message || "").trim(),
+          customReason,
           id,
           ownerId,
         ]
@@ -1819,12 +1847,33 @@ async function executeAgentCycle(
           if (v.connected) waMap = v.results;
         }
 
+        const existingNameSet = new Set(excludeCompanies.map((n) => normalizeName(n)).filter(Boolean));
+        const existingDomainSet = new Set(excludeDomains.filter(Boolean));
+        const existingPhoneSet = new Set(
+          excludePhones.map((p) => String(p).replace(/\D/g, "").slice(-10)).filter((p) => p.length >= 8)
+        );
+        const agentReason = String(agent.goal_prompt || agent.target_query || "").trim();
+
         for (const l of discovered) {
           if (!l?.company_name) continue;
+          const nKey = normalizeName(l.company_name);
+          const dKey = getDomainFromUrl(l.website || "");
           const allPhones: string[] = Array.from(
             new Set([l.phone, ...(l.enrichment_data?.allPhonesFound || [])].filter(Boolean))
           );
           const bestPhone = allPhones.find((p) => waMap[p]?.exists === true) || l.phone;
+          const pKey = String(bestPhone || "").replace(/\D/g, "").slice(-10);
+          if (
+            (nKey && existingNameSet.has(nKey)) ||
+            (dKey && existingDomainSet.has(dKey)) ||
+            (pKey.length >= 8 && existingPhoneSet.has(pKey))
+          ) {
+            continue;
+          }
+          if (nKey) existingNameSet.add(nKey);
+          if (dKey) existingDomainSet.add(dKey);
+          if (pKey.length >= 8) existingPhoneSet.add(pKey);
+
           let waStatus = "unverified";
           if (bestPhone && waMap[bestPhone] !== undefined) {
             waStatus = waMap[bestPhone].exists ? "verified" : "not_on_whatsapp";
@@ -1833,14 +1882,15 @@ async function executeAgentCycle(
 
           await pool.query(
             `INSERT INTO b2b_leads (
-               user_id, agent_id, company_name, contact_name, role_title, industry, location,
+               user_id, agent_id, outreach_reason, company_name, contact_name, role_title, industry, location,
                phone, email, email_verified, whatsapp_status, whatsapp_checked_at,
                website, linkedin_url, avatar_url, source_url, score, status, notes, source, enrichment_data
              )
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'new',$18,'conecta_ai',$19::jsonb)`,
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'new',$19,'conecta_ai',$20::jsonb)`,
             [
               ownerId,
               agent.id,
+              agentReason,
               l.company_name,
               l.contact_name,
               l.role_title,
@@ -1917,7 +1967,8 @@ Return ONLY JSON:
               role: "user",
               content: `Sender Name: ${effectiveSender}
 Sender Company: ${effectiveCompany || "(not specified)"}
-Agent Goal: ${agent.goal_prompt}
+Promo / Reason This Lead Was Generated: ${lead.outreach_reason || agent.goal_prompt}
+Offer / Business Context: ${profile.icp_summary?.summary || profile.instructions || "B2B solutions"}
 Booking Link (MUST include): ${bookingUrl}
 Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executive"}) at ${lead.company_name} (${lead.industry || ""})`,
             },
@@ -1994,7 +2045,7 @@ Target: ${lead.contact_name || "Decision Maker"} (${lead.role_title || "Executiv
         await pool.query(
           `SELECT * FROM b2b_leads
            WHERE user_id = $1 AND agent_id = $2
-             AND status = 'contacted'
+             AND status IN ('contacted', 'follow_up_sent')
              AND whatsapp_status = 'verified'
              AND follow_up_count < 2
              AND next_follow_up_at IS NOT NULL

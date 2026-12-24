@@ -132,6 +132,8 @@ export default function LeadAgent() {
     follow_up_delay_hours: 48,
   });
 
+  const [messageModalLead, setMessageModalLead] = useState<any | null>(null);
+  const [customMessageReason, setCustomMessageReason] = useState("");
   const [leadForm, setLeadForm] = useState({
     company_name: "",
     contact_name: "",
@@ -382,16 +384,28 @@ export default function LeadAgent() {
   });
 
   const generateMessageMutation = useMutation({
-    mutationFn: async (leadId: number) => {
+    mutationFn: async ({
+      leadId,
+      customReason,
+    }: {
+      leadId: number;
+      customReason?: string;
+    }) => {
       const res = await apiRequest("POST", `/api/lead-agent/leads/${leadId}/generate-message`, {
         senderName: profileForm.sender_name.trim() || undefined,
+        customReason: customReason?.trim() || undefined,
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "Failed to write message");
       return json;
     },
     onSuccess: () => {
-      toast({ title: "Message generated", description: "Written on your behalf with your booking link." });
+      toast({
+        title: "Message generated",
+        description: "Tailored to your promo reason and written on your behalf.",
+      });
+      setMessageModalLead(null);
+      setCustomMessageReason("");
       refreshAll();
     },
     onError: (err: any) =>
@@ -1254,6 +1268,11 @@ export default function LeadAgent() {
                                   )}
                                 </div>
                               )}
+                              {lead.outreach_reason && (
+                                <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 mt-1 line-clamp-2">
+                                  <span className="font-semibold">Promo / Reason:</span> {lead.outreach_reason}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1305,7 +1324,10 @@ export default function LeadAgent() {
                           size="sm"
                           variant="outline"
                           disabled={generateMessageMutation.isPending}
-                          onClick={() => generateMessageMutation.mutate(lead.id)}
+                          onClick={() => {
+                            setMessageModalLead(lead);
+                            setCustomMessageReason(lead.outreach_reason || "");
+                          }}
                           className="h-8 gap-1 text-xs"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
@@ -1701,6 +1723,72 @@ export default function LeadAgent() {
               onClick={() => updateLeadMutation.mutate(editingLead)}
             >
               Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* AI Custom Message Reason Modal */}
+      <Dialog
+        open={Boolean(messageModalLead)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMessageModalLead(null);
+            setCustomMessageReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-600" />
+              Write Custom AI Message
+            </DialogTitle>
+            <DialogDescription>
+              {messageModalLead
+                ? `Tell the AI the promo or reason you are reaching out to ${messageModalLead.contact_name || messageModalLead.company_name}.`
+                : "Customize the outreach reason for this lead."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="custom-message-reason">Promo / Outreach Reason</Label>
+            <Textarea
+              id="custom-message-reason"
+              rows={4}
+              placeholder="e.g. We are offering 20% off solar installation packages for hotels in Lagos this month..."
+              value={customMessageReason}
+              onChange={(e) => setCustomMessageReason(e.target.value)}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              The AI writes both the initial WhatsApp message and follow-up in your name using this exact reason and your booking link.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setMessageModalLead(null);
+                setCustomMessageReason("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={generateMessageMutation.isPending || !messageModalLead}
+              onClick={() =>
+                generateMessageMutation.mutate({
+                  leadId: messageModalLead.id,
+                  customReason: customMessageReason,
+                })
+              }
+              className="bg-emerald-600 hover:bg-emerald-700"
+            >
+              {generateMessageMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-1 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4 mr-1" />
+              )}
+              Generate Message
             </Button>
           </DialogFooter>
         </DialogContent>
