@@ -862,6 +862,32 @@ messageStatusUpdater.startCronJob(60);
         "./services/whatsapp-transport/baileys.adapter"
       );
       void restoreConnectedBaileysSessions();
+
+      // Lightweight periodic cleanup of stale temp files (*.tmp/*.part) — never touches DB or user uploads
+      const runTempCleanup = async () => {
+        try {
+          const fs = await import("fs");
+          const maxAgeMs = 24 * 60 * 60 * 1000;
+          const now = Date.now();
+          for (const dir of ["tmp", "uploads"]) {
+            if (!fs.existsSync(dir)) continue;
+            for (const entry of fs.readdirSync(dir)) {
+              const isTemp = dir === "tmp" || /\.(tmp|part)$/i.test(entry);
+              if (!isTemp) continue;
+              const full = path.join(dir, entry);
+              const stat = fs.statSync(full);
+              if (stat.isFile() && now - stat.mtimeMs > maxAgeMs) {
+                fs.unlinkSync(full);
+              }
+            }
+          }
+          if (typeof (global as any).gc === "function") {
+            (global as any).gc();
+          }
+        } catch {}
+      };
+      setTimeout(() => void runTempCleanup(), 30_000);
+      setInterval(() => void runTempCleanup(), 12 * 60 * 60 * 1000);
     } else {
       diployLogger.success(`Worker ${instanceId} skipping cron jobs (not the leader)`);
     }
