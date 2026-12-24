@@ -25,23 +25,20 @@ import {
 } from "@shared/bible-canon";
 
 export const DEFAULT_BIBLE_SEPARATOR = "━━━━━━━━ ✝ ━━━━━━━━";
+export const CHAPTER_DIVIDER_TEXT = "✝\nStatus Bible";
 export const DEFAULT_STATUS_PALETTE = [
-  "#075E54", // WhatsApp Teal Dark
-  "#128C7E", // WhatsApp Teal
-  "#1E3A5F", // Deep Navy
-  "#0F4C81", // Classic Blue
-  "#4A1D6E", // Royal Purple
-  "#6B21A8", // Vivid Violet
-  "#831843", // Deep Plum
-  "#991B1B", // Rich Crimson
-  "#7C2D12", // Warm Terracotta
-  "#92400E", // Golden Amber Dark
-  "#14532D", // Forest Green
-  "#166534", // Emerald Deep
-  "#3F6212", // Olive Moss
-  "#155E75", // Deep Cyan
-  "#312E81", // Midnight Indigo
-  "#334155", // Slate Charcoal
+  "#075E54", // WhatsApp Green
+  "#128C7E", // Dark Green
+  "#25D366", // Light Green
+  "#34B7F1", // Blue
+  "#075EAA", // Dark Blue
+  "#6A5ACD", // Purple
+  "#E91E63", // Pink
+  "#E53935", // Red
+  "#FF9800", // Orange
+  "#FFC107", // Yellow
+  "#000000", // Black
+  "#424242", // Dark Grey
 ];
 
 export interface GeneratedStatusContent {
@@ -52,6 +49,12 @@ export interface GeneratedStatusContent {
   fontStyle: number;
   /** Next deterministic cursor when bibleMode === "sequential". */
   nextCursor?: BibleAdvanceResult | null;
+  /** Active chapter key ("Book Chapter") in sequential Bible mode. */
+  chapterKey?: string;
+  /** Consistent background color assigned to the active chapter. */
+  chapterColor?: string;
+  /** True when a "✝\nStatus Bible" divider should be posted right before this verse. */
+  needsChapterDivider?: boolean;
 }
 
 export interface BibleVerseStructured {
@@ -145,19 +148,20 @@ function safeParseJson(raw: string): any | null {
   }
 }
 
-function pickPaletteColor(
+export function pickNextChapterColor(
   palette?: string[],
-  seedIndex = 0,
-  excludeColor?: string | null
+  previousColor?: string | null
 ): string {
   const colors = Array.isArray(palette) && palette.length > 0 ? palette : DEFAULT_STATUS_PALETTE;
   if (colors.length <= 1) return colors[0];
-  const filtered = excludeColor
-    ? colors.filter((c) => c.toLowerCase() !== String(excludeColor).toLowerCase())
-    : colors;
-  const pool = filtered.length > 0 ? filtered : colors;
-  const idx = (Math.abs(seedIndex) + Math.floor(Math.random() * pool.length)) % pool.length;
-  return pool[idx];
+  if (!previousColor) return colors[0];
+  const prevIdx = colors.findIndex(
+    (c) => c.toLowerCase() === String(previousColor).toLowerCase()
+  );
+  if (prevIdx >= 0) {
+    return colors[(prevIdx + 1) % colors.length];
+  }
+  return colors[0];
 }
 
 // Built-in bilingual fallback list only used if AI returns invalid JSON on retry
@@ -193,6 +197,21 @@ const CURATED_FALLBACK_VERSES: BibleVerseStructured[] = [
     translationLabel: "Yoruba — Bibeli Mímọ́",
   },
 ];
+
+function pickPaletteColor(
+  palette?: string[],
+  seedIndex = 0,
+  excludeColor?: string | null
+): string {
+  const colors = Array.isArray(palette) && palette.length > 0 ? palette : DEFAULT_STATUS_PALETTE;
+  if (colors.length <= 1) return colors[0];
+  const filtered = excludeColor
+    ? colors.filter((c) => c.toLowerCase() !== String(excludeColor).toLowerCase())
+    : colors;
+  const pool = filtered.length > 0 ? filtered : colors;
+  const idx = (Math.abs(seedIndex) + Math.floor(Math.random() * pool.length)) % pool.length;
+  return pool[idx];
+}
 
 export function getTimeOfDayHeaderLabel(
   slotTime?: string,
@@ -275,7 +294,7 @@ export async function generateStatusForSeries(
 
   const usedRefs = recentRows
     .map((r) => String(r.referenceKey || "").trim())
-    .filter(Boolean);
+    .filter((r) => Boolean(r) && !r.startsWith("CHAPTER_INTRO:"));
 
   if (category === "bible_bilingual" || category === "bible_single") {
     const version = cfg.bibleVersion || "KJV";
@@ -288,12 +307,17 @@ export async function generateStatusForSeries(
     // Resolve exact sequential cursor when continuous year-round mode is active
     let targetCursor: BibleCursor | null = null;
     let nextCursor: BibleAdvanceResult | null = null;
+    let chapterKey: string | undefined;
+    let chapterColor: string | undefined;
+    let needsChapterDivider = false;
+    let resolvedBgColor = backgroundColor;
+
     if (bibleMode === "sequential") {
       if (cfg.currentPosition?.book) {
         targetCursor = normalizeBibleCursor(cfg.currentPosition);
       } else if (cfg.startPosition?.book) {
         targetCursor = normalizeBibleCursor(cfg.startPosition);
-      } else if (series.lastGeneratedRef) {
+      } else if (series.lastGeneratedRef && !series.lastGeneratedRef.startsWith("CHAPTER_INTRO:")) {
         const parsedLast = parseBibleRef(series.lastGeneratedRef);
         targetCursor = parsedLast
           ? getNextBibleVerse(parsedLast)
@@ -302,6 +326,24 @@ export async function generateStatusForSeries(
         targetCursor = normalizeBibleCursor({ book: "Genesis", chapter: 1, verse: 1 });
       }
       nextCursor = getNextBibleVerse(targetCursor);
+
+      // Keep ONE consistent WhatsApp status color per chapter; switch color on every new chapter.
+      chapterKey = `${targetCursor.book} ${targetCursor.chapter}`;
+      const palette =
+        Array.isArray(cfg.backgroundColors) && cfg.backgroundColors.length > 0
+          ? cfg.backgroundColors
+          : DEFAULT_STATUS_PALETTE;
+      if (cfg.chapterKey === chapterKey && cfg.chapterColor) {
+        chapterColor = cfg.chapterColor;
+      } else {
+        const previousColor = cfg.chapterColor || lastBgRow?.backgroundColor || null;
+        chapterColor = pickNextChapterColor(palette, previousColor);
+      }
+      resolvedBgColor = chapterColor;
+
+      // Before posting verse 1 of a new chapter, post a "✝\nStatus Bible" divider with the new chapter color.
+      needsChapterDivider =
+        targetCursor.verse === 1 && cfg.lastDividerChapterKey !== chapterKey;
     }
 
     const exactTargetRef = targetCursor ? formatBibleRef(targetCursor) : null;
@@ -331,9 +373,12 @@ export async function generateStatusForSeries(
             text,
             referenceKey: pick.reference,
             contentHash: computeContentHash(text),
-            backgroundColor,
+            backgroundColor: resolvedBgColor,
             fontStyle,
             nextCursor,
+            chapterKey,
+            chapterColor,
+            needsChapterDivider,
           };
         }
       }
@@ -441,9 +486,12 @@ ${cfg.prompt ? `Extra guidance: ${cfg.prompt}` : ""}`.trim();
       text,
       referenceKey: finalRef,
       contentHash: computeContentHash(text),
-      backgroundColor,
+      backgroundColor: resolvedBgColor,
       fontStyle,
       nextCursor,
+      chapterKey,
+      chapterColor,
+      needsChapterDivider,
     };
   }
 

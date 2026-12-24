@@ -62,13 +62,18 @@ import {
 } from "@shared/bible-canon";
 
 const STATUS_COLORS = [
-  "#075E54",
-  "#128C7E",
-  "#1E3A5F",
-  "#4A1D6E",
-  "#7C2D12",
-  "#14532D",
-  "#334155",
+  "#075E54", // WhatsApp Green
+  "#128C7E", // Dark Green
+  "#25D366", // Light Green
+  "#34B7F1", // Blue
+  "#075EAA", // Dark Blue
+  "#6A5ACD", // Purple
+  "#E91E63", // Pink
+  "#E53935", // Red
+  "#FF9800", // Orange
+  "#FFC107", // Yellow
+  "#000000", // Black
+  "#424242", // Dark Grey
 ];
 
 const SAMPLE_BIBLE_PREVIEW = `✝ *Daily Word* • Psalm 23:1 (KJV)

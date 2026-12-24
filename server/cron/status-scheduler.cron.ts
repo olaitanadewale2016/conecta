@@ -11,7 +11,7 @@
 import cron from "node-cron";
 import { db } from "../db";
 import { statusPosts, statusSeries, whatsappSessions } from "@shared/schema";
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import {
   applySchedulingJitter,
   getStatusProviderSettings,
@@ -22,7 +22,11 @@ import {
   dispatchMediaStatus,
   dispatchTextStatus,
 } from "../services/whatsapp-transport/transport-dispatcher.service";
-import { generateStatusForSeries } from "../services/whatsapp-transport/status-content.service";
+import {
+  CHAPTER_DIVIDER_TEXT,
+  generateStatusForSeries,
+} from "../services/whatsapp-transport/status-content.service";
+import { computeContentHash } from "../services/whatsapp-transport/anti-ban-safety";
 
 let isTickRunning = false;
 
@@ -228,6 +232,33 @@ async function planDailySlots(now: Date): Promise<void> {
 
         const generated = await generateStatusForSeries(series, i, slotTime);
 
+        let verseScheduledFor = safeScheduledFor;
+        if (generated.needsChapterDivider && generated.chapterKey) {
+          const dividerTime = new Date(
+            Math.max(now.getTime() + 15_000, safeScheduledFor.getTime() - 60_000)
+          );
+          if (verseScheduledFor.getTime() < dividerTime.getTime() + 60_000) {
+            verseScheduledFor = new Date(dividerTime.getTime() + 60_000);
+          }
+
+          await db.insert(statusPosts).values({
+            userId: series.userId,
+            sessionId: series.sessionId,
+            seriesId: series.id,
+            source: "ai_series",
+            contentText: CHAPTER_DIVIDER_TEXT,
+            referenceKey: `CHAPTER_INTRO:${generated.chapterKey}`,
+            contentHash: computeContentHash(`${CHAPTER_DIVIDER_TEXT}:${generated.chapterKey}`),
+            mediaType: "text",
+            backgroundColor: generated.chapterColor || generated.backgroundColor,
+            fontStyle: generated.fontStyle,
+            scheduledFor: dividerTime,
+            status: autoPublish ? "scheduled" : "draft",
+            slotDate: dateStr,
+            slotIndex: -(i + 1),
+          });
+        }
+
         await db.insert(statusPosts).values({
           userId: series.userId,
           sessionId: series.sessionId,
@@ -239,22 +270,29 @@ async function planDailySlots(now: Date): Promise<void> {
           mediaType: "text",
           backgroundColor: generated.backgroundColor,
           fontStyle: generated.fontStyle,
-          scheduledFor: safeScheduledFor,
+          scheduledFor: verseScheduledFor,
           status: autoPublish ? "scheduled" : "draft",
           slotDate: dateStr,
           slotIndex: i,
         });
 
-        const updatedConfig = generated.nextCursor
-          ? {
-              ...(series.contentConfig || {}),
-              currentPosition: {
-                book: generated.nextCursor.book,
-                chapter: generated.nextCursor.chapter,
-                verse: generated.nextCursor.verse,
-              },
-            }
-          : series.contentConfig;
+        const updatedConfig = {
+          ...(series.contentConfig || {}),
+          ...(generated.nextCursor
+            ? {
+                currentPosition: {
+                  book: generated.nextCursor.book,
+                  chapter: generated.nextCursor.chapter,
+                  verse: generated.nextCursor.verse,
+                },
+              }
+            : {}),
+          ...(generated.chapterKey ? { chapterKey: generated.chapterKey } : {}),
+          ...(generated.chapterColor ? { chapterColor: generated.chapterColor } : {}),
+          ...(generated.needsChapterDivider && generated.chapterKey
+            ? { lastDividerChapterKey: generated.chapterKey }
+            : {}),
+        };
 
         // Keep local in-memory series object in sync so the NEXT slot in this
         // same loop immediately advances to the next verse/chapter/book!
@@ -293,6 +331,7 @@ async function dispatchDueStatuses(now: Date): Promise<void> {
     .select()
     .from(statusPosts)
     .where(and(eq(statusPosts.status, "scheduled"), lte(statusPosts.scheduledFor, now)))
+    .orderBy(asc(statusPosts.scheduledFor), asc(statusPosts.createdAt))
     .limit(10);
 
   for (const post of due) {

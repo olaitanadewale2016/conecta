@@ -2497,6 +2497,9 @@ export const statusSeries = pgTable(
         dailyVarianceEnabled?: boolean;
         engagementPreset?: string;
         backgroundColors?: string[];
+        chapterKey?: string;
+        chapterColor?: string;
+        lastDividerChapterKey?: string;
         fontStyle?: number;
         autoPublish?: boolean;
       }>()
