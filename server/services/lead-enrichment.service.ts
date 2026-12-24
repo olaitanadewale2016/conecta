@@ -1242,14 +1242,32 @@ export async function discoverEnrichedLeads(params: {
     .join(" OR ");
 
   const sourcesUsed = new Set<string>();
+  const isInvestorOrPartnerQuery =
+    /\b(invest|investor|investors|angel|venture capital|\bvc\b|seed fund|pre-seed|accelerator|incubator|syndicate|private equity|family office|grant|co-?founder|partner|partnership|strategic partner|joint venture|sponsor|fundraising)\b/i.test(
+      `${coreQuery} ${targetRoles}`
+    );
 
   // Stage 1: Run TWO pages of Google Maps (auto-paginating past already-fetched leads), plus Web Search & Public LinkedIn Search in parallel!
   const gmPage = excludedNames.size > 0 ? Math.min(5, Math.floor(excludedNames.size / 15) + 1) : 1;
-  const [googleMapsRes, googleMapsRes2, webCompanyHits, linkedinHits] = await Promise.all([
+  const effectiveRoleTerms =
+    isInvestorOrPartnerQuery && /hr manager|head of hr/i.test(roleTerms)
+      ? `"General Partner" OR "Managing Partner" OR "Principal" OR "Angel Investor" OR "Partnerships"`
+      : roleTerms;
+  const webSearchQuery = isInvestorOrPartnerQuery
+    ? `${coreQuery} ${location} "apply" OR "pitch" OR "contact" OR "email" OR "invests in" startup`
+    : `${coreQuery} ${location} contact email phone whatsapp`;
+
+  const [googleMapsRes, googleMapsRes2, webCompanyHits, linkedinHits, ecosystemHits] = await Promise.all([
     searchGoogleMapsBusinesses(coreQuery, location, 20, gmPage),
     searchGoogleMapsBusinesses(coreQuery, location, 20, gmPage + 1),
-    searchWebLeads(`${coreQuery} ${location} contact email phone whatsapp`, 10),
-    searchWebLeads(`site:linkedin.com/in (${roleTerms}) "${coreQuery}" "${location}"`, 10),
+    searchWebLeads(webSearchQuery, 10),
+    searchWebLeads(`site:linkedin.com/in (${effectiveRoleTerms}) "${coreQuery}" "${location}"`, 10),
+    isInvestorOrPartnerQuery
+      ? searchWebLeads(
+          `(site:f6s.com OR site:crunchbase.com OR site:angel.co OR site:wellfound.com OR site:linkedin.com/company) ${coreQuery} ${location}`,
+          8
+        )
+      : Promise.resolve([] as SearchHit[]),
   ]);
 
   let directoryLeads = [...googleMapsRes.leads, ...googleMapsRes2.leads];
@@ -1257,7 +1275,7 @@ export async function discoverEnrichedLeads(params: {
   if (googleMapsRes2.provider) sourcesUsed.add(googleMapsRes2.provider);
 
   // Automatic OpenStreetMap fallback if Google Maps isn't configured or returned < 3 leads
-  if (directoryLeads.length < 3) {
+  if (!isInvestorOrPartnerQuery && directoryLeads.length < 3) {
     const osmFallback = await searchOsmBusinesses(coreQuery, location, 8);
     if (osmFallback.length > 0) {
       sourcesUsed.add("openstreetmap_fallback");
@@ -1265,7 +1283,8 @@ export async function discoverEnrichedLeads(params: {
     }
   }
 
-  webCompanyHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
+  const allWebHits = [...webCompanyHits, ...ecosystemHits];
+  allWebHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
   linkedinHits.forEach((h) => h.sourceEngine && sourcesUsed.add(h.sourceEngine));
 
   // Stage 2: Deep-crawl top unique company websites (both from Google Maps/OSM & web search)
@@ -1273,8 +1292,8 @@ export async function discoverEnrichedLeads(params: {
   for (const dl of directoryLeads) {
     if (dl.website) websiteQueue.push(dl.website);
   }
-  for (const hit of webCompanyHits) {
-    if (!/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|wikipedia\.org/i.test(hit.url)) {
+  for (const hit of allWebHits) {
+    if (!/linkedin\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|wikipedia\.org|f6s\.com|crunchbase\.com|wellfound\.com|angel\.co/i.test(hit.url)) {
       websiteQueue.push(hit.url);
     }
   }
@@ -1548,7 +1567,21 @@ export async function discoverEnrichedLeads(params: {
           [
             {
               role: "system",
-              content: `You are a B2B market research assistant. List 8 real, established companies matching the query and location WITH their real official website domain so our web crawler can extract their public contact numbers and emails. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
+              content: isInvestorOrPartnerQuery
+                ? `You are a startup fundraising and partnerships research assistant. List 10 real, active venture capital firms, angel networks, startup accelerators, incubators, or strategic corporate partners matching the query and location WITH their real official website domain so our web crawler can extract their public pitch/contact emails and phone numbers. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
+{
+  "companies": [
+    {
+      "company_name": "Real Investor / Fund / Partner Name",
+      "website": "https://funddomain.com",
+      "contact_name": "Public Managing Partner / Founder / Lead name if known else empty",
+      "role_title": "Managing Partner / General Partner / Head of Partnerships / Angel Investor",
+      "industry": "Venture Capital / Angel Network / Accelerator / Strategic Partner",
+      "notes": "Stage focus, sector thesis, or why they fit a startup partnership"
+    }
+  ]
+}`
+                : `You are a B2B market research assistant. List 8 real, established companies matching the query and location WITH their real official website domain so our web crawler can extract their public contact numbers and emails. NEVER invent fake URLs, phones, or emails. Return ONLY valid JSON:
 {
   "companies": [
     {

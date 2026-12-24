@@ -1026,6 +1026,50 @@ export default function LeadAgent() {
           <TabsContent value="leads" className="space-y-4">
             <Card>
               <CardContent className="p-3.5 sm:p-4 space-y-3">
+                {/* Quick Audience Presets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-muted-foreground mr-1">Quick target:</span>
+                  {[
+                    {
+                      label: "B2B Buyers",
+                      query: "Private clinics or hotels",
+                      roles: "Founder, CEO, Director, HR Manager",
+                    },
+                    {
+                      label: "Investors & VCs",
+                      query: "Seed Venture Capital firms investing in startups",
+                      roles: "General Partner, Managing Partner, Principal",
+                    },
+                    {
+                      label: "Angel Investors",
+                      query: "Angel investor networks and syndicates",
+                      roles: "Angel Investor, Lead Investor, Founder",
+                    },
+                    {
+                      label: "Accelerators",
+                      query: "Startup accelerators and incubators",
+                      roles: "Program Director, Managing Director, Partner",
+                    },
+                    {
+                      label: "Strategic Partners",
+                      query: "Corporate innovation and strategic startup partners",
+                      roles: "Head of Partnerships, BD Director, Co-Founder",
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setDiscoverQuery(preset.query);
+                        setTargetRoles(preset.roles);
+                      }}
+                      className="text-[11px] px-2.5 py-1 rounded-full border border-border bg-muted/40 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800 transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
                 {/* Search / Quick Discover */}
                 <div className="flex flex-col md:flex-row gap-2">
                   <Input
