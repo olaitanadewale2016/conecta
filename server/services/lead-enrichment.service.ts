@@ -581,6 +581,83 @@ export async function crawlCompanySiteDeep(rawUrl: string): Promise<DeepCrawlRes
   };
 }
 
+function inferSerperGl(text = ""): string {
+  const s = String(text || "").toLowerCase();
+  if (/nigeria|lagos|abuja|port harcourt|ibadan|kano|enugu|benin|kaduna|lekki|ikeja|ikoyi|victoria island/.test(s)) return "ng";
+  if (/ghana|accra|kumasi/.test(s)) return "gh";
+  if (/kenya|nairobi|mombasa/.test(s)) return "ke";
+  if (/south africa|johannesburg|cape town|durban|pretoria/.test(s)) return "za";
+  if (/united kingdom|\buk\b|london|manchester|birmingham/.test(s)) return "gb";
+  if (/united states|\busa\b|new york|california|texas|miami|chicago|atlanta/.test(s)) return "us";
+  if (/canada|toronto|vancouver|montreal/.test(s)) return "ca";
+  if (/dubai|\buae\b|abu dhabi/.test(s)) return "ae";
+  if (/india|mumbai|delhi|bangalore|bengaluru|hyderabad/.test(s)) return "in";
+  if (/germany|berlin|munich/.test(s)) return "de";
+  if (/france|paris/.test(s)) return "fr";
+  if (/australia|sydney|melbourne/.test(s)) return "au";
+  return "";
+}
+
+async function fetchSerperNewsSignals(companyName: string, location = ""): Promise<string[]> {
+  const q = `${companyName} ${location}`.trim();
+  if (!q) return [];
+  const gl = inferSerperGl(`${companyName} ${location}`);
+  for (const serperKey of getSerperApiKeys()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8_000);
+      const res = await fetch("https://google.serper.dev/news", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": serperKey,
+        },
+        body: JSON.stringify({ q, num: 3, hl: "en", ...(gl ? { gl } : {}) }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const items: any[] = Array.isArray(json?.news) ? json.news : [];
+      return items
+        .slice(0, 3)
+        .map((n) => {
+          const title = String(n.title || "").trim();
+          const date = String(n.date || "").trim();
+          return title ? (date ? `${title} (${date})` : title) : "";
+        })
+        .filter(Boolean);
+    } catch {}
+  }
+  return [];
+}
+
+async function fetchSerperCompanyLogo(companyName: string, location = ""): Promise<string> {
+  const q = `${companyName} ${location} logo`.trim();
+  if (!q) return "";
+  const gl = inferSerperGl(`${companyName} ${location}`);
+  for (const serperKey of getSerperApiKeys()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7_000);
+      const res = await fetch("https://google.serper.dev/images", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": serperKey,
+        },
+        body: JSON.stringify({ q, num: 3, hl: "en", ...(gl ? { gl } : {}) }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const imgs: any[] = Array.isArray(json?.images) ? json.images : [];
+      const first = imgs.find((i) => /^https?:\/\//i.test(String(i?.imageUrl || "")));
+      if (first?.imageUrl) return String(first.imageUrl);
+    } catch {}
+  }
+  return "";
+}
+
 // ─── Real Google Maps Business Discovery (Places API New/Legacy + Serper Maps) ─
 export async function searchGoogleMapsBusinesses(
   query: string,
@@ -704,6 +781,7 @@ export async function searchGoogleMapsBusinesses(
   }
 
   // 2. Serper.dev Google Maps API (SERPER_API_KEY)
+  const mapsGl = inferSerperGl(`${query} ${location}`);
   for (const serperKey of getSerperApiKeys()) {
     try {
       const ctrl = new AbortController();
@@ -714,7 +792,12 @@ export async function searchGoogleMapsBusinesses(
           "Content-Type": "application/json",
           "X-API-KEY": serperKey,
         },
-        body: JSON.stringify({ q: textQuery, page: Math.max(1, page) }),
+        body: JSON.stringify({
+          q: textQuery,
+          page: Math.max(1, page),
+          hl: "en",
+          ...(mapsGl ? { gl: mapsGl } : {}),
+        }),
         signal: ctrl.signal,
       }).finally(() => clearTimeout(timer));
 
@@ -745,6 +828,17 @@ export async function searchGoogleMapsBusinesses(
                 score: phone ? "hot" : "warm",
                 notes: `${p.rating ? `Rated ${p.rating}★ (${p.ratingCount || 0} reviews)` : "Verified Business"} • ${address}`,
                 source: "conecta_ai",
+                enrichment_data: {
+                  mapsDetails: {
+                    cid: p.cid || null,
+                    rating: p.rating ?? null,
+                    ratingCount: p.ratingCount ?? null,
+                    priceLevel: p.priceLevel || null,
+                    openingHours: p.openingHours || null,
+                    latitude: p.latitude ?? null,
+                    longitude: p.longitude ?? null,
+                  },
+                },
               };
             })
             .filter((l) => Boolean(l.company_name));
@@ -942,6 +1036,7 @@ async function searchDuckDuckGoHtml(query: string, limit = 8): Promise<SearchHit
 
 // ─── Unified Search Provider (Serper Google -> Firecrawl -> SearXNG -> DuckDuckGo) ─
 export async function searchWebLeads(query: string, limit = 8): Promise<SearchHit[]> {
+  const gl = inferSerperGl(query);
   for (const serperKey of getSerperApiKeys()) {
     try {
       const ctrl = new AbortController();
@@ -952,19 +1047,53 @@ export async function searchWebLeads(query: string, limit = 8): Promise<SearchHi
           "Content-Type": "application/json",
           "X-API-KEY": serperKey,
         },
-        body: JSON.stringify({ q: query, num: limit }),
+        body: JSON.stringify({ q: query, num: limit, hl: "en", ...(gl ? { gl } : {}) }),
         signal: ctrl.signal,
       }).finally(() => clearTimeout(timer));
       if (res.ok) {
         const json: any = await res.json();
+        const combined: SearchHit[] = [];
+
+        // Extract Google Knowledge Graph (often has official website, phone, description)
+        const kg = json?.knowledgeGraph;
+        if (kg && (kg.website || kg.description || kg.title)) {
+          const attrs = kg.attributes && typeof kg.attributes === "object"
+            ? Object.entries(kg.attributes).map(([k, v]) => `${k}: ${v}`).join(" | ")
+            : "";
+          combined.push({
+            url: String(kg.website || kg.descriptionLink || ""),
+            title: String(kg.title || "Official Profile"),
+            description: [kg.type, kg.description, attrs].filter(Boolean).join(" • "),
+            sourceEngine: "google_search",
+          });
+        }
+
+        // Extract local pack places embedded in /search results
+        const places: any[] = Array.isArray(json?.places) ? json.places : [];
+        for (const p of places.slice(0, 3)) {
+          if (!p?.title) continue;
+          combined.push({
+            url: String(p.website || ""),
+            title: String(p.title),
+            description: [p.category, p.address, p.phoneNumber].filter(Boolean).join(" • "),
+            sourceEngine: "google_search",
+          });
+        }
+
         const organic: any[] = Array.isArray(json?.organic) ? json.organic : [];
-        if (organic.length > 0) {
-          return organic.slice(0, limit).map((r) => ({
+        for (const r of organic.slice(0, limit)) {
+          if (!r?.link) continue;
+          combined.push({
             url: String(r.link || ""),
             title: String(r.title || ""),
             description: String(r.snippet || ""),
             sourceEngine: "google_search",
-          })).filter((r) => r.url);
+          });
+        }
+
+        const filtered = combined.filter((r) => r.url || r.description);
+        if (filtered.length > 0) {
+          return filtered.slice(0, limit + 2);
         }
       }
     } catch {}
@@ -1546,15 +1675,16 @@ export async function enrichSingleLead(lead: {
   let roleTitle = (lead.role_title || "").trim();
   let evidenceText = "";
 
-  // 1. Query Google Maps (if configured), Web Search, & Public LinkedIn in parallel
+  // 1. Query Google Maps (if configured), Web Search (with Knowledge Graph), Public LinkedIn, & Buying-Signal News in parallel
   const loc = lead.location || "";
   const roleHint = lead.role_title || '"Founder" OR "Director" OR "HR" OR "CEO"';
-  const [gmRes, webHits, liHits] = await Promise.all([
+  const [gmRes, webHits, liHits, buyingSignals] = await Promise.all([
     !lead.phone || !website
       ? searchGoogleMapsBusinesses(lead.company_name, loc, 2)
       : Promise.resolve({ leads: [], provider: null }),
     searchWebLeads(`"${lead.company_name}" ${loc} official website contact email phone`, 4),
     searchWebLeads(`site:linkedin.com/in "${lead.company_name}" (${roleHint})`, 4),
+    fetchSerperNewsSignals(lead.company_name, loc),
   ]);
 
   if (gmRes.leads[0]) {
@@ -1684,6 +1814,7 @@ export async function enrichSingleLead(lead: {
   if (!phone && foundPhones.size > 0) phone = Array.from(foundPhones)[0];
   if (!linkedinUrl && foundLinkedIn.size > 0) linkedinUrl = Array.from(foundLinkedIn)[0];
   if (!avatarUrl && website) avatarUrl = pickSafeAvatarUrl(website);
+  if (!avatarUrl) avatarUrl = await fetchSerperCompanyLogo(lead.company_name, loc);
 
   const emailVerified = email ? await verifyEmailDomain(email) : false;
 
@@ -1702,6 +1833,7 @@ export async function enrichSingleLead(lead: {
       allEmailsFound: rankedEmails,
       allPhonesFound: Array.from(foundPhones),
       allLinkedInFound: Array.from(foundLinkedIn),
+      buyingSignals,
     },
   };
 }
