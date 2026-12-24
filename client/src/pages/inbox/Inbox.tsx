@@ -20,7 +20,17 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import Header from "@/components/layout/header";
 import { EmptyState } from "@/components/ui/empty-state";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, Loader2, Search, UserPlus } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { apiRequest, apiRequestFormData } from "@/lib/queryClient";
 import { queryKeys } from "@/lib/query-keys";
@@ -68,8 +78,13 @@ const [selectedMediaFile, setSelectedMediaFile] = useState<File | null>(null);
 const [mediaPreviewUrl, setMediaPreviewUrl] = useState("");
 const [showMediaPreview, setShowMediaPreview] = useState(false);
 
-const [sendingMedia, setSendingMedia] = useState(false);
-const [mediaCaption, setMediaCaption] = useState("");
+  const [sendingMedia, setSendingMedia] = useState(false);
+  const [mediaCaption, setMediaCaption] = useState("");
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChatPhone, setNewChatPhone] = useState("");
+  const [newChatName, setNewChatName] = useState("");
+  const [contactSearch, setContactSearch] = useState("");
+  const autoOpenedConvRef = useRef<string | null>(null);
 
 
   const { data: activeChannel } = useQuery({
@@ -1219,6 +1234,75 @@ useEffect(() => {
     );
   }
 
+  const { data: inboxContactsData } = useQuery({
+    queryKey: ["inbox-contacts-picker", activeChannel?.id],
+    queryFn: async () => {
+      const url = activeChannel?.id
+        ? `/api/contacts?channelId=${encodeURIComponent(activeChannel.id)}&limit=100`
+        : "/api/contacts?limit=100";
+      const res = await apiRequest("GET", url);
+      if (!res.ok) return [];
+      const json = await res.json();
+      return Array.isArray(json) ? json : json?.data || [];
+    },
+    enabled: newChatOpen && !!activeChannel,
+    staleTime: 30 * 1000,
+  });
+
+  const startDirectChatMutation = useMutation({
+    mutationFn: async (payload: { phone?: string; name?: string; contactId?: string }) => {
+      const res = await apiRequest("POST", "/api/conversations/start", {
+        ...payload,
+        channelId: activeChannel?.id,
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || "Failed to start chat");
+      }
+      return json;
+    },
+    onSuccess: async (json) => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.conversations.list(activeChannel?.id),
+      });
+      setSelectedConversation(json.data);
+      setNewChatOpen(false);
+      setNewChatPhone("");
+      setNewChatName("");
+      setContactSearch("");
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Could not start chat",
+        description: err?.message || "Please check the phone number and try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Auto-open conversation when arriving via /inbox?conversationId=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetConvId = params.get("conversationId");
+    if (!targetConvId || autoOpenedConvRef.current === targetConvId) return;
+    const match = (conversations as any[]).find((c) => c.id === targetConvId);
+    if (match) {
+      autoOpenedConvRef.current = targetConvId;
+      setSelectedConversation(match);
+    }
+  }, [conversations, location]);
+
+  const filteredPickerContacts = (Array.isArray(inboxContactsData) ? inboxContactsData : [])
+    .filter((c: any) => {
+      const q = contactSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(c.name || "").toLowerCase().includes(q) ||
+        String(c.phone || "").toLowerCase().includes(q)
+      );
+    })
+    .slice(0, 30);
+
   return (
     <div className="h-screen flex flex-col">
      <Header
@@ -1239,6 +1323,7 @@ useEffect(() => {
           pinnedIds={pinnedIds}
           pinOrder={pinOrder}
           onTogglePin={handleTogglePin}
+          onNewChat={() => setNewChatOpen(true)}
         />
 
         {selectedConversation ? (
@@ -1357,6 +1442,108 @@ useEffect(() => {
     </div>
   </div>
 )}
+
+      {/* Start New Chat Dialog (any phone number / lead or existing contact) */}
+      <Dialog open={newChatOpen} onOpenChange={setNewChatOpen}>
+        <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <MessageCircle className="w-5 h-5 text-green-600" />
+              Start New WhatsApp Chat
+            </DialogTitle>
+            <DialogDescription>
+              Message any contact or phone number directly without a campaign template.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-2 p-3 rounded-lg bg-gray-50 border">
+              <Label htmlFor="new-chat-phone" className="text-xs font-semibold">
+                Phone Number (with country code)
+              </Label>
+              <Input
+                id="new-chat-phone"
+                placeholder="e.g. 2348012345678"
+                value={newChatPhone}
+                onChange={(e) => setNewChatPhone(e.target.value)}
+              />
+              <Input
+                placeholder="Name (optional)"
+                value={newChatName}
+                onChange={(e) => setNewChatName(e.target.value)}
+              />
+              <Button
+                className="w-full bg-green-600 hover:bg-green-700"
+                disabled={
+                  newChatPhone.replace(/\D/g, "").length < 7 ||
+                  startDirectChatMutation.isPending
+                }
+                onClick={() =>
+                  startDirectChatMutation.mutate({
+                    phone: newChatPhone,
+                    name: newChatName || undefined,
+                  })
+                }
+              >
+                {startDirectChatMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <UserPlus className="w-4 h-4 mr-2" />
+                )}
+                Start Chat
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold">Or pick a saved contact</Label>
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <Input
+                  placeholder="Search contacts..."
+                  value={contactSearch}
+                  onChange={(e) => setContactSearch(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+              <div className="max-h-56 overflow-y-auto border rounded-lg divide-y">
+                {filteredPickerContacts.length === 0 ? (
+                  <p className="text-xs text-gray-500 text-center py-4">
+                    No contacts found
+                  </p>
+                ) : (
+                  filteredPickerContacts.map((contact: any) => (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      disabled={startDirectChatMutation.isPending}
+                      onClick={() =>
+                        startDirectChatMutation.mutate({
+                          contactId: contact.id,
+                          phone: contact.phone,
+                          name: contact.name,
+                        })
+                      }
+                      className="w-full px-3 py-2.5 flex items-center justify-between text-left hover:bg-gray-50 transition"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">
+                          {contact.name || contact.phone}
+                        </p>
+                        <p className="text-xs text-gray-500 truncate">
+                          {contact.phone}
+                        </p>
+                      </div>
+                      <span className="text-xs font-medium text-green-600 shrink-0 ml-2">
+                        Chat
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
 
 

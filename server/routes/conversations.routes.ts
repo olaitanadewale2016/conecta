@@ -57,6 +57,107 @@ export function registerConversationRoutes(app: Express) {
   app.post("/api/conversations/:id/pin", requireAuth, conversationPinsController.pinConversation);
   app.delete("/api/conversations/:id/pin", requireAuth, conversationPinsController.unpinConversation);
 
+  // Start or open a direct WhatsApp chat with any phone number, lead, or existing contact
+  app.post("/api/conversations/start", requireAuth, async (req, res) => {
+    try {
+      const sessionUser = ((req as any).session?.user ?? req.user) as any;
+      const userId = sessionUser?.id;
+      const ownerId =
+        sessionUser?.role === "team" && sessionUser?.createdBy
+          ? sessionUser.createdBy
+          : userId;
+
+      const requestedChannelId = req.body?.channelId ? String(req.body.channelId) : null;
+      let channel = requestedChannelId ? await storage.getChannel(requestedChannelId) : undefined;
+      if (!channel && ownerId) {
+        channel =
+          (await storage.getActiveChannelByUserId(ownerId)) ||
+          (await storage.getChannelsByUserId(ownerId))[0];
+      }
+      if (!channel) {
+        channel = await storage.getActiveChannel();
+      }
+      if (!channel) {
+        return res.status(400).json({
+          success: false,
+          message: "No active WhatsApp channel found. Connect your WhatsApp number first.",
+        });
+      }
+
+      const rawPhone = String(req.body?.phone || "").trim();
+      const rawName = String(req.body?.name || "").trim();
+      const requestedContactId = req.body?.contactId ? String(req.body.contactId) : null;
+
+      let contact: any = null;
+      if (requestedContactId) {
+        contact = await storage.getContact(requestedContactId);
+      }
+
+      let cleanPhone = rawPhone.replace(/\D/g, "");
+      if (contact && !cleanPhone) {
+        cleanPhone = String(contact.phone || "").replace(/\D/g, "");
+      }
+
+      if (!contact && cleanPhone.length < 7) {
+        return res.status(400).json({
+          success: false,
+          message: "Enter a valid phone number (with country code) or select a contact.",
+        });
+      }
+
+      if (!contact) {
+        contact = await storage.getContactByPhoneAndChannel(cleanPhone, channel.id);
+      }
+      if (!contact && cleanPhone) {
+        const allChannelContacts = await storage.getContactsByChannel(channel.id);
+        const tail10 = cleanPhone.slice(-10);
+        contact = allChannelContacts.find(
+          (c) => String(c.phone || "").replace(/\D/g, "").endsWith(tail10)
+        );
+      }
+      if (!contact) {
+        contact = await storage.createContact({
+          channelId: channel.id,
+          name: rawName || cleanPhone,
+          phone: cleanPhone,
+          source: "direct_chat",
+        } as any);
+      }
+
+      const existingConvs = await storage.getConversationsByChannel(channel.id);
+      const tail10 = cleanPhone.slice(-10);
+      let conversation = existingConvs.find((c) => {
+        if (contact && c.contactId === contact.id) return true;
+        const convDigits = String(c.contactPhone || "").replace(/\D/g, "");
+        return Boolean(tail10 && convDigits && convDigits.endsWith(tail10));
+      });
+
+      if (!conversation) {
+        conversation = await storage.createConversation({
+          channelId: channel.id,
+          contactId: contact.id,
+          contactPhone: contact.phone || cleanPhone,
+          contactName: contact.name || rawName || cleanPhone,
+          status: "open",
+          type: "whatsapp",
+          unreadCount: 0,
+        } as any);
+      }
+
+      return res.json({
+        success: true,
+        data: conversation,
+        contact,
+      });
+    } catch (error: any) {
+      console.error("Error starting direct conversation:", error);
+      return res.status(500).json({
+        success: false,
+        message: error?.message || "Failed to start conversation",
+      });
+    }
+  });
+
   // Get single conversation
   app.get("/api/conversations/:id", requireAuth, conversationsController.getConversation);
 

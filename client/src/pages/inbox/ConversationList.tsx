@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loading } from "@/components/ui/loading";
-import { Search, ChevronDown, ChevronRight } from "lucide-react";
+import { Search, ChevronDown, ChevronRight, MessageSquarePlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ConversationListItem from "./ConversationListItem";
 import { normalizeTime } from "./utils";
@@ -42,6 +42,7 @@ interface ConversationListProps {
   pinnedIds?: Set<string>;
   pinOrder?: Record<string, number>;
   onTogglePin?: (conversationId: string, currentlyPinned: boolean) => void;
+  onNewChat?: () => void;
 }
 
 const COLLAPSE_KEY_BASE = "inbox.sectionCollapsed";
@@ -84,6 +85,7 @@ const ConversationList = ({
   pinnedIds,
   pinOrder,
   onTogglePin,
+  onNewChat,
 }: ConversationListProps) => {
   const { t } = useTranslation();
   const pinSet = pinnedIds ?? new Set<string>();
@@ -162,14 +164,27 @@ const ConversationList = ({
       )}
     >
       <div className="p-2 sm:p-3 md:p-4 border-b border-gray-200 bg-white">
-        <div className="relative mb-2 sm:mb-3">
-          <Search className="absolute left-2 sm:left-3 top-1/2 transform -translate-y-1/2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-gray-400 pointer-events-none" />
-          <Input
-            placeholder="Search..."
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="pl-7 sm:pl-9 pr-2 sm:pr-3 bg-gray-50 text-xs sm:text-sm w-full h-8 sm:h-10 rounded-lg"
-          />
+        <div className="flex items-center gap-2 mb-2 sm:mb-3">
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-2 sm:left-3 top-1/2 transform -translate-y-1/2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-gray-400 pointer-events-none" />
+            <Input
+              placeholder="Search..."
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className="pl-7 sm:pl-9 pr-2 sm:pr-3 bg-gray-50 text-xs sm:text-sm w-full h-8 sm:h-10 rounded-lg"
+            />
+          </div>
+          {onNewChat && (
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="Start new chat"
+              aria-label="Start new chat"
+              className="shrink-0 h-8 w-8 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-lg bg-green-600 hover:bg-green-700 text-white transition-colors"
+            >
+              <MessageSquarePlus className="h-4 w-4 sm:h-5 sm:w-5" />
+            </button>
+          )}
         </div>
 
         <Tabs value={filterTab} onValueChange={onFilterTabChange}>

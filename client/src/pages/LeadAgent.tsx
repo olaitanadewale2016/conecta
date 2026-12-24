@@ -58,6 +58,7 @@ import {
   ChevronUp,
   Building2,
   User,
+  MessageCircle,
 } from "lucide-react";
 
 const PROMPT_STARTERS = [
@@ -395,6 +396,30 @@ export default function LeadAgent() {
     },
     onError: (err: any) =>
       toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const openLeadChatMutation = useMutation({
+    mutationFn: async (lead: any) => {
+      const res = await apiRequest("POST", "/api/conversations/start", {
+        phone: lead.phone,
+        name: lead.contact_name || lead.company_name || lead.phone,
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || "Could not open chat");
+      }
+      return json;
+    },
+    onSuccess: (json) => {
+      const convId = json?.data?.id;
+      setLocation(convId ? `/inbox?conversationId=${encodeURIComponent(convId)}` : "/inbox");
+    },
+    onError: (err: any) =>
+      toast({
+        title: "Could not open chat",
+        description: err?.message || "Please make sure your WhatsApp is connected.",
+        variant: "destructive",
+      }),
   });
 
   const sendWhatsAppMutation = useMutation({
@@ -1299,6 +1324,18 @@ export default function LeadAgent() {
                           <Send className="w-3.5 h-3.5" />
                           {lead.whatsapp_status === "not_on_whatsapp" ? "Not on WhatsApp" : "Send WhatsApp"}
                         </Button>
+                        {lead.phone && lead.whatsapp_status !== "not_on_whatsapp" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={openLeadChatMutation.isPending}
+                            onClick={() => openLeadChatMutation.mutate(lead)}
+                            className="h-8 gap-1 text-xs border-green-600 text-green-700 hover:bg-green-50"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            Chat
+                          </Button>
+                        )}
                         {lead.follow_up_message && lead.status === "contacted" && (
                           <Button
                             size="sm"
